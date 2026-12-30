@@ -81,15 +81,14 @@ struct MenuBarExtraView: View {
 
             HStack {
                 Button {
+                    openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
-                    if NSApp.windows.filter({ $0.isVisible && $0.canBecomeMain }).isEmpty {
-                        openWindow(id: "Prosciutto")
-                    }
                 } label: {
                     Label("Open", systemImage: "macwindow")
                 }
 
                 Button {
+                    openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
                     viewModel.beginNewMessage()
                 } label: {

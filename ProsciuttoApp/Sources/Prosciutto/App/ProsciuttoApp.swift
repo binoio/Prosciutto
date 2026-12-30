@@ -5,12 +5,17 @@ import SwiftUI
 struct ProsciuttoApp: App {
     @NSApplicationDelegateAdaptor(SparkleAppDelegate.self) private var appDelegate
     @State private var viewModel = MailViewModel()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        WindowGroup("Prosciutto") {
+        Window("Prosciutto", id: "main") {
             ContentView(viewModel: viewModel)
                 .frame(minWidth: 960, minHeight: 620)
                 .task {
+                    appDelegate.onReopenMainWindow = {
+                        openWindow(id: "main")
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
                     await viewModel.bootstrap()
                 }
         }
@@ -21,6 +26,15 @@ struct ProsciuttoApp: App {
                     appDelegate.updaterViewModel.checkForUpdates()
                 }
                 .disabled(!appDelegate.updaterViewModel.canCheckForUpdates)
+            }
+
+            CommandGroup(before: .windowList) {
+                Button("Show Prosciutto Window") {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .keyboardShortcut("0", modifiers: .command)
+                Divider()
             }
 
             CommandGroup(replacing: .newItem) {

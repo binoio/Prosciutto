@@ -57,6 +57,7 @@ public final class MailViewModel {
 
     private var activeOAuthServer: LoopbackOAuthServer?
     private var pollTask: Task<Void, Never>?
+    private var hasBootstrapped = false
 
     public var hasMoreMessages: Bool {
         switch selectedMailbox {
@@ -146,6 +147,8 @@ public final class MailViewModel {
     }
 
     public func bootstrap() async {
+        guard !hasBootstrapped else { return }
+        hasBootstrapped = true
         settings = await store.settings()
         accounts = await store.accounts()
         stats = await store.stats()
