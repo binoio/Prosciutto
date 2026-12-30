@@ -21,11 +21,13 @@ struct ProsciuttoApp: App {
         }
         .defaultSize(width: 1220, height: 780)
         .commands {
-            CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") {
-                    appDelegate.updaterViewModel.checkForUpdates()
+            CommandGroup(replacing: .appInfo) {
+                Button("About Prosciutto") {
+                    openWindow(id: "about")
+                    NSApp.activate(ignoringOtherApps: true)
                 }
-                .disabled(!appDelegate.updaterViewModel.canCheckForUpdates)
+                Divider()
+                CheckForUpdatesView(viewModel: appDelegate.updaterViewModel)
             }
 
             CommandGroup(before: .windowList) {
@@ -39,7 +41,7 @@ struct ProsciuttoApp: App {
 
             CommandGroup(replacing: .newItem) {
                 Button("New Message") {
-                    viewModel.beginNewMessage()
+                    openWindow(id: "compose-window", value: viewModel.makeNewComposeRequest())
                 }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(viewModel.accounts.isEmpty)
@@ -80,20 +82,36 @@ struct ProsciuttoApp: App {
             }
 
             CommandMenu("Message") {
+                Button("Open in New Window") {
+                    if let msg = viewModel.primarySelectedMessage {
+                        openWindow(id: "message-window", value: MessageWindowRequest(summary: msg))
+                    }
+                }
+                .keyboardShortcut("o", modifiers: .command)
+                .disabled(viewModel.primarySelectedMessage == nil)
+
+                Divider()
+
                 Button("Reply") {
-                    viewModel.beginReply(replyAll: false)
+                    if let detail = viewModel.activeMessageDetail {
+                        openWindow(id: "compose-window", value: viewModel.makeReplyComposeRequest(for: detail, replyAll: false))
+                    }
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(viewModel.activeMessageDetail == nil)
 
                 Button("Reply All") {
-                    viewModel.beginReply(replyAll: true)
+                    if let detail = viewModel.activeMessageDetail {
+                        openWindow(id: "compose-window", value: viewModel.makeReplyComposeRequest(for: detail, replyAll: true))
+                    }
                 }
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(viewModel.activeMessageDetail == nil)
 
                 Button("Forward") {
-                    viewModel.beginForward()
+                    if let detail = viewModel.activeMessageDetail {
+                        openWindow(id: "compose-window", value: viewModel.makeForwardComposeRequest(for: detail))
+                    }
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(viewModel.activeMessageDetail == nil)
@@ -140,6 +158,25 @@ struct ProsciuttoApp: App {
                 .keyboardShortcut(.upArrow, modifiers: .option)
             }
         }
+
+        WindowGroup("Message", id: "message-window", for: MessageWindowRequest.self) { $request in
+            if let request {
+                MessageWindowView(viewModel: viewModel, request: request)
+            }
+        }
+        .defaultSize(width: 780, height: 640)
+
+        WindowGroup("New Message", id: "compose-window", for: ComposeWindowRequest.self) { $request in
+            if let request {
+                ComposeView(viewModel: viewModel, request: request)
+            }
+        }
+        .defaultSize(width: 660, height: 560)
+
+        Window("About Prosciutto", id: "about") {
+            AboutView()
+        }
+        .windowResizability(.contentSize)
 
         Settings {
             SettingsView(

@@ -88,9 +88,8 @@ struct MenuBarExtraView: View {
                 }
 
                 Button {
-                    openWindow(id: "main")
+                    openWindow(id: "compose-window", value: viewModel.makeNewComposeRequest())
                     NSApp.activate(ignoringOtherApps: true)
-                    viewModel.beginNewMessage()
                 } label: {
                     Label("Compose", systemImage: "square.and.pencil")
                 }

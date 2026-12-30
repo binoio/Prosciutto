@@ -5,10 +5,22 @@ struct SettingsView: View {
     @Bindable var viewModel: MailViewModel
     @ObservedObject var updaterViewModel: UpdaterViewModel
 
-    @State private var draftSettings: AppSettings = AppSettings()
+    @State private var draftOAuth: OAuthConfiguration = OAuthConfiguration()
+
+    private static let pollIntervals: [(label: String, seconds: Int)] = [
+        ("Every 30 seconds", 30),
+        ("Every minute", 60),
+        ("Every 2 minutes", 120),
+        ("Every 5 minutes", 300),
+        ("Every 10 minutes", 600),
+        ("Manually", 0)
+    ]
 
     var body: some View {
         TabView {
+            generalTab
+                .tabItem { Label("General", systemImage: "gearshape") }
+
             accountsTab
                 .tabItem { Label("Accounts", systemImage: "person.2") }
 
@@ -17,19 +29,62 @@ struct SettingsView: View {
                     .tabItem { Label("Google OAuth", systemImage: "key.fill") }
             }
 
-            generalTab
-                .tabItem { Label("General", systemImage: "gearshape") }
-
             advancedTab
                 .tabItem { Label("Advanced", systemImage: "chart.bar") }
-
-            aboutTab
-                .tabItem { Label("About", systemImage: "info.circle") }
         }
-        .frame(width: 560, height: 420)
+        .frame(width: 540, height: 400)
         .onAppear {
-            draftSettings = viewModel.settings
+            draftOAuth = viewModel.settings.oauth
         }
+    }
+
+    // MARK: - General Tab (auto-saving + Atmo-consistent Sparkle updates)
+
+    private var generalTab: some View {
+        Form {
+            Section("Mail") {
+                Toggle("Mark messages as read when opened", isOn: Binding(
+                    get: { viewModel.settings.markAsReadOnOpen },
+                    set: { newValue in
+                        var updated = viewModel.settings
+                        updated.markAsReadOnOpen = newValue
+                        Task { await viewModel.saveSettings(updated) }
+                    }
+                ))
+
+                Toggle("Block remote images in HTML emails", isOn: Binding(
+                    get: { viewModel.settings.blockRemoteImages },
+                    set: { newValue in
+                        var updated = viewModel.settings
+                        updated.blockRemoteImages = newValue
+                        Task { await viewModel.saveSettings(updated) }
+                    }
+                ))
+
+                Picker("Check for new mail", selection: Binding(
+                    get: { normalizedPollInterval(viewModel.settings.pollIntervalSeconds) },
+                    set: { newValue in
+                        var updated = viewModel.settings
+                        updated.pollIntervalSeconds = newValue
+                        Task { await viewModel.saveSettings(updated) }
+                    }
+                )) {
+                    ForEach(Self.pollIntervals, id: \.seconds) { option in
+                        Text(option.label).tag(option.seconds)
+                    }
+                }
+            }
+
+            UpdatesSectionView(viewModel: updaterViewModel)
+        }
+        .formStyle(.grouped)
+    }
+
+    private func normalizedPollInterval(_ seconds: Int) -> Int {
+        if Self.pollIntervals.contains(where: { $0.seconds == seconds }) {
+            return seconds
+        }
+        return 60
     }
 
     // MARK: - Accounts Tab
@@ -110,27 +165,27 @@ struct SettingsView: View {
         .padding(20)
     }
 
-    // MARK: - OAuth Tab
+    // MARK: - OAuth Tab (only shown in unconfigured open-source/dev builds)
 
     private var oauthTab: some View {
         Form {
             Section("Google Cloud OAuth 2.0 Credentials") {
-                Picker("OAuth Mode", selection: $draftSettings.oauth.appType) {
+                Picker("OAuth Mode", selection: $draftOAuth.appType) {
                     ForEach(OAuthAppType.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }
                 }
 
-                TextField("Google Client ID", text: $draftSettings.oauth.clientID)
+                TextField("Google Client ID", text: $draftOAuth.clientID)
                     .textFieldStyle(.roundedBorder)
 
                 SecureField(
-                    draftSettings.oauth.appType == .desktop ? "Client Secret (optional for Desktop)" : "Google Client Secret",
-                    text: $draftSettings.oauth.clientSecret
+                    draftOAuth.appType == .desktop ? "Client Secret (optional for Desktop)" : "Google Client Secret",
+                    text: $draftOAuth.clientSecret
                 )
                 .textFieldStyle(.roundedBorder)
 
-                Toggle("Enable Permanent Deletion Scope (mail.google.com)", isOn: $draftSettings.oauth.enableDeletionScope)
+                Toggle("Enable Permanent Deletion Scope (mail.google.com)", isOn: $draftOAuth.enableDeletionScope)
             }
 
             Section {
@@ -141,47 +196,9 @@ struct SettingsView: View {
                 HStack {
                     Spacer()
                     Button("Save OAuth Settings") {
-                        Task { await viewModel.saveSettings(draftSettings) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.prosciuttoAccent)
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    // MARK: - General Tab
-
-    private var generalTab: some View {
-        Form {
-            Section("Mail Behavior") {
-                Toggle("Mark messages as read when opened", isOn: $draftSettings.markAsReadOnOpen)
-                Toggle("Block remote images in HTML emails", isOn: $draftSettings.blockRemoteImages)
-                Stepper(
-                    "Check for new mail every \(draftSettings.pollIntervalSeconds) seconds",
-                    value: $draftSettings.pollIntervalSeconds,
-                    in: 30...600,
-                    step: 30
-                )
-            }
-
-            Section("Software Updates") {
-                HStack {
-                    Text("Sparkle automatic updates")
-                    Spacer()
-                    Button("Check for Updates…") {
-                        updaterViewModel.checkForUpdates()
-                    }
-                    .disabled(!updaterViewModel.canCheckForUpdates)
-                }
-            }
-
-            Section {
-                HStack {
-                    Spacer()
-                    Button("Save General Settings") {
-                        Task { await viewModel.saveSettings(draftSettings) }
+                        var updated = viewModel.settings
+                        updated.oauth = draftOAuth
+                        Task { await viewModel.saveSettings(updated) }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.prosciuttoAccent)
@@ -209,10 +226,11 @@ struct SettingsView: View {
             if viewModel.hasBundledOAuth {
                 Section("Permissions") {
                     Toggle("Enable Permanent Deletion Scope (requires re-signing in)", isOn: Binding(
-                        get: { draftSettings.oauth.enableDeletionScope },
+                        get: { viewModel.settings.oauth.enableDeletionScope },
                         set: { enabled in
-                            draftSettings.oauth.enableDeletionScope = enabled
-                            Task { await viewModel.saveSettings(draftSettings) }
+                            var updated = viewModel.settings
+                            updated.oauth.enableDeletionScope = enabled
+                            Task { await viewModel.saveSettings(updated) }
                         }
                     ))
                 }
@@ -242,41 +260,5 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-    }
-
-    // MARK: - About Tab
-
-    private var aboutTab: some View {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
-        return VStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(hex: "#E53935"), Color(hex: "#B71C1C")],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 72, height: 72)
-                Image(systemName: "envelope.open.fill")
-                    .font(.system(size: 32, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-
-            Text("Prosciutto")
-                .font(.title.bold())
-            Text("Version \(version)")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Text("Native macOS unified Gmail client by Bino.io.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            Link("bino.io/Prosciutto", destination: URL(string: "https://bino.io/Prosciutto")!)
-                .font(.callout)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
     }
 }

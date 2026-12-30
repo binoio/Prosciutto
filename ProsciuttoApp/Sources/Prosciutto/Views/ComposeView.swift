@@ -1,32 +1,59 @@
 import ProsciuttoCore
 import SwiftUI
 
+/// Standalone macOS window for composing, replying, or forwarding an email.
 struct ComposeView: View {
     @Bindable var viewModel: MailViewModel
+    let request: ComposeWindowRequest
+
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var accountID: UUID?
+    @State private var payload: ComposePayload
+    @State private var autocompleteSuggestions: [ContactEntry] = []
     @State private var showCcBcc: Bool = false
     @State private var isSending: Bool = false
+    @State private var localError: String?
+    @State private var localStatus: String?
     @State private var activeRecipientField: RecipientField? = nil
 
     enum RecipientField {
         case to, cc, bcc
     }
 
+    init(viewModel: MailViewModel, request: ComposeWindowRequest) {
+        self.viewModel = viewModel
+        self.request = request
+        _accountID = State(initialValue: request.accountID ?? viewModel.accounts.first?.id)
+        _payload = State(initialValue: request.payload)
+        _showCcBcc = State(initialValue: !request.payload.cc.isEmpty || !request.payload.bcc.isEmpty)
+    }
+
+    private var windowTitle: String {
+        let trimmed = payload.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? request.title : trimmed
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            // Header bar
-            HStack {
-                Text(viewModel.composeTitle)
-                    .font(.headline)
-                Spacer()
-                Toggle("HTML", isOn: $viewModel.composePayload.isHTML)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+            if let localError {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.yellow)
+                    Text(localError)
+                        .font(.caption)
+                    Spacer()
+                    Button {
+                        self.localError = nil
+                    } label: {
+                        Image(systemName: "xmark").font(.caption)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.red.opacity(0.12))
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background(.bar)
-
-            Divider()
 
             // Address fields
             VStack(spacing: 8) {
@@ -34,13 +61,16 @@ struct ComposeView: View {
                     Text("From:")
                         .frame(width: 58, alignment: .trailing)
                         .foregroundStyle(.secondary)
-                    Picker("", selection: $viewModel.composeAccountID) {
+                    Picker("", selection: $accountID) {
                         ForEach(viewModel.accounts) { account in
                             Text(account.email).tag(Optional(account.id))
                         }
                     }
                     .labelsHidden()
                     Spacer()
+                    Toggle("HTML", isOn: $payload.isHTML)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
                     Button(showCcBcc ? "Hide Cc/Bcc" : "Cc/Bcc") {
                         showCcBcc.toggle()
                     }
@@ -49,16 +79,16 @@ struct ComposeView: View {
                     .foregroundStyle(.secondary)
                 }
 
-                recipientRow(label: "To:", text: $viewModel.composePayload.to, field: .to)
+                recipientRow(label: "To:", text: $payload.to, field: .to)
 
-                if showCcBcc || !viewModel.composePayload.cc.isEmpty || !viewModel.composePayload.bcc.isEmpty {
-                    recipientRow(label: "Cc:", text: $viewModel.composePayload.cc, field: .cc)
-                    recipientRow(label: "Bcc:", text: $viewModel.composePayload.bcc, field: .bcc)
+                if showCcBcc {
+                    recipientRow(label: "Cc:", text: $payload.cc, field: .cc)
+                    recipientRow(label: "Bcc:", text: $payload.bcc, field: .bcc)
                 }
 
-                if !viewModel.autocompleteSuggestions.isEmpty, let field = activeRecipientField {
+                if !autocompleteSuggestions.isEmpty, let field = activeRecipientField {
                     VStack(alignment: .leading, spacing: 2) {
-                        ForEach(viewModel.autocompleteSuggestions) { contact in
+                        ForEach(autocompleteSuggestions) { contact in
                             Button {
                                 applySuggestion(contact, to: field)
                             } label: {
@@ -91,7 +121,7 @@ struct ComposeView: View {
                     Text("Subject:")
                         .frame(width: 58, alignment: .trailing)
                         .foregroundStyle(.secondary)
-                    TextField("Subject", text: $viewModel.composePayload.subject)
+                    TextField("Subject", text: $payload.subject)
                         .textFieldStyle(.plain)
                 }
             }
@@ -99,30 +129,52 @@ struct ComposeView: View {
 
             Divider()
 
-            TextEditor(text: $viewModel.composePayload.body)
+            TextEditor(text: $payload.body)
                 .font(.body)
                 .padding(10)
-                .frame(minHeight: 260)
+                .frame(minHeight: 280)
 
             Divider()
 
             // Footer actions
             HStack {
                 Button("Discard") {
-                    viewModel.isPresentingCompose = false
+                    dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
 
                 Button("Save Draft") {
-                    Task { await viewModel.saveComposedDraft() }
+                    Task {
+                        do {
+                            if let accountID {
+                                payload.draftID = try await viewModel.saveDraft(accountID: accountID, payload: payload)
+                                localStatus = "Draft saved"
+                                localError = nil
+                            }
+                        } catch {
+                            localError = error.localizedDescription
+                        }
+                    }
+                }
+
+                if let localStatus {
+                    Text(localStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Spacer()
 
                 Button {
                     isSending = true
+                    localError = nil
                     Task {
-                        _ = await viewModel.sendComposedMessage()
+                        do {
+                            try await viewModel.sendMessage(accountID: accountID, payload: payload)
+                            dismiss()
+                        } catch {
+                            localError = error.localizedDescription
+                        }
                         isSending = false
                     }
                 } label: {
@@ -134,12 +186,13 @@ struct ComposeView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.prosciuttoAccent)
-                .disabled(isSending || viewModel.composePayload.to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(isSending || payload.to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.return, modifiers: .command)
             }
             .padding(14)
         }
-        .frame(width: 640, height: 540)
+        .navigationTitle(windowTitle)
+        .frame(minWidth: 560, minHeight: 460)
     }
 
     private func recipientRow(label: String, text: Binding<String>, field: RecipientField) -> some View {
@@ -151,7 +204,9 @@ struct ComposeView: View {
                 .textFieldStyle(.plain)
                 .onChange(of: text.wrappedValue) { _, newValue in
                     activeRecipientField = field
-                    Task { await viewModel.updateAutocomplete(for: newValue) }
+                    Task {
+                        autocompleteSuggestions = await viewModel.autocompleteContacts(for: newValue)
+                    }
                 }
         }
     }
@@ -170,12 +225,12 @@ struct ComposeView: View {
 
         switch field {
         case .to:
-            viewModel.composePayload.to = replaceLastToken(in: viewModel.composePayload.to)
+            payload.to = replaceLastToken(in: payload.to)
         case .cc:
-            viewModel.composePayload.cc = replaceLastToken(in: viewModel.composePayload.cc)
+            payload.cc = replaceLastToken(in: payload.cc)
         case .bcc:
-            viewModel.composePayload.bcc = replaceLastToken(in: viewModel.composePayload.bcc)
+            payload.bcc = replaceLastToken(in: payload.bcc)
         }
-        viewModel.autocompleteSuggestions = []
+        autocompleteSuggestions = []
     }
 }

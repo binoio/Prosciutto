@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var viewModel: MailViewModel
+    @Environment(\.openWindow) private var openWindow
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var showEmptyConfirm: Bool = false
 
@@ -21,9 +22,6 @@ struct ContentView: View {
                     messageDetailView
                 }
             }
-        }
-        .sheet(isPresented: $viewModel.isPresentingCompose) {
-            ComposeView(viewModel: viewModel)
         }
         .sheet(isPresented: $viewModel.isPresentingNewLabel) {
             newLabelSheet
@@ -98,7 +96,7 @@ struct ContentView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    viewModel.beginNewMessage()
+                    openWindow(id: "compose-window", value: viewModel.makeNewComposeRequest())
                 } label: {
                     Label("Compose", systemImage: "square.and.pencil")
                 }
@@ -150,7 +148,7 @@ struct ContentView: View {
                 Divider()
             }
 
-            if viewModel.isLoadingList && viewModel.messages.isEmpty {
+            if viewModel.showSlowLoadingIndicator && viewModel.messages.isEmpty {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("Loading \(viewModel.selectedMailbox.title)…")
@@ -158,7 +156,7 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if viewModel.messages.isEmpty {
+            } else if viewModel.messages.isEmpty && !viewModel.isLoadingList {
                 ContentUnavailableView(
                     viewModel.isSearching ? "No Search Results" : "No Messages",
                     systemImage: viewModel.isSearching ? "magnifyingglass" : "tray",
@@ -173,6 +171,11 @@ struct ContentView: View {
                     ForEach(viewModel.messages, id: \.compositeID) { msg in
                         messageRow(msg)
                             .tag(msg.compositeID)
+                            .simultaneousGesture(
+                                TapGesture(count: 2).onEnded {
+                                    openWindow(id: "message-window", value: MessageWindowRequest(summary: msg))
+                                }
+                            )
                             .contextMenu {
                                 messageContextMenu(for: msg)
                             }
@@ -324,6 +327,10 @@ struct ContentView: View {
             ? viewModel.selectedSummaries()
             : [msg]
 
+        Button("Open in New Window") {
+            openWindow(id: "message-window", value: MessageWindowRequest(summary: msg))
+        }
+        Divider()
         Button(msg.isUnread ? "Mark as Read" : "Mark as Unread") {
             Task { await viewModel.markMessages(targets, read: msg.isUnread) }
         }
@@ -406,21 +413,21 @@ struct ContentView: View {
 
                 HStack(spacing: 6) {
                     Button {
-                        viewModel.beginReply(replyAll: false)
+                        openWindow(id: "compose-window", value: viewModel.makeReplyComposeRequest(for: detail, replyAll: false))
                     } label: {
                         Label("Reply", systemImage: "arrowshape.turn.up.left")
                     }
                     .help("Reply (⇧⌘R)")
 
                     Button {
-                        viewModel.beginReply(replyAll: true)
+                        openWindow(id: "compose-window", value: viewModel.makeReplyComposeRequest(for: detail, replyAll: true))
                     } label: {
                         Label("Reply All", systemImage: "arrowshape.turn.up.left.2")
                     }
                     .help("Reply All (⌥⌘R)")
 
                     Button {
-                        viewModel.beginForward()
+                        openWindow(id: "compose-window", value: viewModel.makeForwardComposeRequest(for: detail))
                     } label: {
                         Label("Forward", systemImage: "arrowshape.turn.up.right")
                     }

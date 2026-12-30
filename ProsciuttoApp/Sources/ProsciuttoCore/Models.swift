@@ -386,7 +386,7 @@ public struct MessagePage: Codable, Sendable, Equatable {
 
 // MARK: - Compose & Drafts
 
-public struct ComposePayload: Codable, Sendable, Equatable {
+public struct ComposePayload: Codable, Sendable, Equatable, Hashable {
     public var to: String
     public var cc: String
     public var bcc: String

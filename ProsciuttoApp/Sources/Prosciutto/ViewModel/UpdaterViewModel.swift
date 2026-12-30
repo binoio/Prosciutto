@@ -2,21 +2,75 @@ import Combine
 import Sparkle
 import SwiftUI
 
-/// Bridges Sparkle's `SPUUpdater` KVO state into SwiftUI for the "Check for Updates..." menu item.
+/// Bridges SPUUpdater's KVO-driven and persisted state into SwiftUI, matching Atmo's Sparkle integration.
 @MainActor
 final class UpdaterViewModel: ObservableObject {
+    let updater: SPUUpdater
     @Published var canCheckForUpdates = false
-    private let updater: SPUUpdater
-    private var cancellable: AnyCancellable?
 
     init(updater: SPUUpdater) {
         self.updater = updater
-        cancellable = updater.publisher(for: \.canCheckForUpdates)
+        updater.publisher(for: \.canCheckForUpdates)
             .receive(on: RunLoop.main)
-            .assign(to: \.canCheckForUpdates, on: self)
+            .assign(to: &$canCheckForUpdates)
+    }
+
+    var automaticallyChecksForUpdates: Bool {
+        get { updater.automaticallyChecksForUpdates }
+        set {
+            objectWillChange.send()
+            updater.automaticallyChecksForUpdates = newValue
+        }
+    }
+
+    var automaticallyDownloadsUpdates: Bool {
+        get { updater.automaticallyDownloadsUpdates }
+        set {
+            objectWillChange.send()
+            updater.automaticallyDownloadsUpdates = newValue
+        }
+    }
+
+    var lastUpdateCheckDate: Date? {
+        updater.lastUpdateCheckDate
     }
 
     func checkForUpdates() {
         updater.checkForUpdates()
+    }
+}
+
+struct CheckForUpdatesView: View {
+    @ObservedObject var viewModel: UpdaterViewModel
+
+    var body: some View {
+        Button("Check for Updates…") {
+            viewModel.checkForUpdates()
+        }
+        .disabled(!viewModel.canCheckForUpdates)
+    }
+}
+
+struct UpdatesSectionView: View {
+    @ObservedObject var viewModel: UpdaterViewModel
+
+    var body: some View {
+        Section("Updates") {
+            Toggle("Automatically check for updates", isOn: Binding(
+                get: { viewModel.automaticallyChecksForUpdates },
+                set: { viewModel.automaticallyChecksForUpdates = $0 }
+            ))
+            Toggle("Automatically download updates", isOn: Binding(
+                get: { viewModel.automaticallyDownloadsUpdates },
+                set: { viewModel.automaticallyDownloadsUpdates = $0 }
+            ))
+            .disabled(!viewModel.automaticallyChecksForUpdates)
+
+            if let lastCheck = viewModel.lastUpdateCheckDate {
+                Text("Last checked: \(lastCheck.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }

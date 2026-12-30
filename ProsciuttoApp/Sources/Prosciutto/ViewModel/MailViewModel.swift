@@ -31,6 +31,7 @@ public final class MailViewModel {
     public var isSearching: Bool = false
 
     public var isLoadingList: Bool = false
+    public var showSlowLoadingIndicator: Bool = false
     public var isLoadingMore: Bool = false
     public var isLoadingDetail: Bool = false
     public var isSigningIn: Bool = false
@@ -38,13 +39,6 @@ public final class MailViewModel {
 
     public var statusMessage: String?
     public var errorMessage: String?
-
-    // Compose sheet
-    public var isPresentingCompose: Bool = false
-    public var composeAccountID: UUID?
-    public var composePayload: ComposePayload = ComposePayload()
-    public var composeTitle: String = "New Message"
-    public var autocompleteSuggestions: [ContactEntry] = []
 
     // New Label sheet
     public var isPresentingNewLabel: Bool = false
@@ -57,6 +51,7 @@ public final class MailViewModel {
 
     private var activeOAuthServer: LoopbackOAuthServer?
     private var pollTask: Task<Void, Never>?
+    private var slowLoadingTask: Task<Void, Never>?
     private var hasBootstrapped = false
 
     public var hasMoreMessages: Bool {
@@ -286,6 +281,19 @@ public final class MailViewModel {
 
         errorMessage = nil
         isLoadingList = true
+        showSlowLoadingIndicator = false
+        slowLoadingTask?.cancel()
+        slowLoadingTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard !Task.isCancelled, let self, self.isLoadingList else { return }
+            self.showSlowLoadingIndicator = true
+        }
+        defer {
+            slowLoadingTask?.cancel()
+            slowLoadingTask = nil
+            showSlowLoadingIndicator = false
+            isLoadingList = false
+        }
         if refresh {
             singlePageToken = nil
             unifiedPageTokens = [:]
@@ -330,8 +338,6 @@ public final class MailViewModel {
         } catch {
             errorMessage = error.localizedDescription
         }
-
-        isLoadingList = false
     }
 
     public func loadMoreMessages() async {
@@ -570,81 +576,97 @@ public final class MailViewModel {
         updateDockBadge()
     }
 
-    // MARK: - Compose, Reply, Forward & Autocomplete
+    // MARK: - Standalone Message Window Helpers
 
-    public func beginNewMessage() {
-        composeAccountID = preferredAccountID()
-        composePayload = ComposePayload()
-        composeTitle = "New Message"
-        autocompleteSuggestions = []
-        isPresentingCompose = true
+    public func fetchMessageDetail(accountID: UUID, messageID: String) async throws -> MailMessageDetail {
+        guard let account = accounts.first(where: { $0.id == accountID }) else {
+            throw ProsciuttoError.missingToken("Account not found")
+        }
+        let detail = try await gmail.fetchMessageDetail(account: account, messageID: messageID)
+        stats = await store.stats()
+        if settings.markAsReadOnOpen,
+           let summary = messages.first(where: { $0.accountID == accountID && $0.id == messageID }),
+           summary.isUnread {
+            await markMessages([summary], read: true)
+        }
+        return detail
     }
 
-    public func beginReply(replyAll: Bool) {
-        guard let detail = activeMessageDetail else { return }
-        composeAccountID = detail.accountID
-        composePayload = MIMEUtilities.makeReplyPayload(
+    public func archiveMessage(accountID: UUID, messageID: String) async {
+        if let summary = messages.first(where: { $0.accountID == accountID && $0.id == messageID }) {
+            await archiveMessages([summary])
+        } else if let account = accounts.first(where: { $0.id == accountID }) {
+            try? await gmail.batchModify(account: account, ids: [messageID], removeLabelIDs: ["INBOX"])
+        }
+    }
+
+    public func trashMessage(accountID: UUID, messageID: String) async {
+        if let summary = messages.first(where: { $0.accountID == accountID && $0.id == messageID }) {
+            await trashMessages([summary])
+        } else if let account = accounts.first(where: { $0.id == accountID }) {
+            try? await gmail.batchModify(account: account, ids: [messageID], addLabelIDs: ["TRASH"])
+        }
+    }
+
+    // MARK: - Compose, Reply, Forward & Autocomplete (Window-based)
+
+    public func makeNewComposeRequest() -> ComposeWindowRequest {
+        ComposeWindowRequest(
+            title: "New Message",
+            accountID: preferredAccountID(),
+            payload: ComposePayload()
+        )
+    }
+
+    public func makeReplyComposeRequest(for detail: MailMessageDetail, replyAll: Bool) -> ComposeWindowRequest {
+        let payload = MIMEUtilities.makeReplyPayload(
             to: detail,
             replyAll: replyAll,
             currentAccountEmail: detail.accountEmail
         )
-        composeTitle = replyAll ? "Reply All" : "Reply"
-        autocompleteSuggestions = []
-        isPresentingCompose = true
+        return ComposeWindowRequest(
+            title: replyAll ? "Reply All" : "Reply",
+            accountID: detail.accountID,
+            payload: payload
+        )
     }
 
-    public func beginForward() {
-        guard let detail = activeMessageDetail else { return }
-        composeAccountID = detail.accountID
-        composePayload = MIMEUtilities.makeForwardPayload(for: detail)
-        composeTitle = "Forward"
-        autocompleteSuggestions = []
-        isPresentingCompose = true
+    public func makeForwardComposeRequest(for detail: MailMessageDetail) -> ComposeWindowRequest {
+        let payload = MIMEUtilities.makeForwardPayload(for: detail)
+        return ComposeWindowRequest(
+            title: "Forward",
+            accountID: detail.accountID,
+            payload: payload
+        )
     }
 
-    public func updateAutocomplete(for input: String) async {
+    public func autocompleteContacts(for input: String) async -> [ContactEntry] {
         let lastToken = input.split(separator: ",").last.map(String.init) ?? input
         let trimmed = lastToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 1 else {
-            autocompleteSuggestions = []
-            return
-        }
-        autocompleteSuggestions = await contacts.autocomplete(query: trimmed)
+        guard trimmed.count >= 1 else { return [] }
+        return await contacts.autocomplete(query: trimmed)
     }
 
-    public func sendComposedMessage() async -> Bool {
-        guard let accountID = composeAccountID,
+    public func sendMessage(accountID: UUID?, payload: ComposePayload) async throws {
+        guard let accountID,
               let account = accounts.first(where: { $0.id == accountID }) else {
-            errorMessage = "Select an account to send from."
-            return false
+            throw ProsciuttoError.notConfigured("Select an account to send from.")
         }
-        guard !composePayload.to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            errorMessage = "Enter at least one recipient in the To field."
-            return false
+        guard !payload.to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ProsciuttoError.notConfigured("Enter at least one recipient in the To field.")
         }
-
-        do {
-            _ = try await gmail.sendMessage(account: account, payload: composePayload)
-            isPresentingCompose = false
-            statusMessage = "Message sent from \(account.email)"
-            stats = await store.stats()
-            return true
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
-        }
+        _ = try await gmail.sendMessage(account: account, payload: payload)
+        statusMessage = "Message sent from \(account.email)"
+        stats = await store.stats()
     }
 
-    public func saveComposedDraft() async {
-        guard let accountID = composeAccountID,
-              let account = accounts.first(where: { $0.id == accountID }) else { return }
-        do {
-            let draftID = try await gmail.saveDraft(account: account, payload: composePayload)
-            composePayload.draftID = draftID
-            statusMessage = "Draft saved"
-        } catch {
-            errorMessage = error.localizedDescription
+    public func saveDraft(accountID: UUID, payload: ComposePayload) async throws -> String {
+        guard let account = accounts.first(where: { $0.id == accountID }) else {
+            throw ProsciuttoError.notConfigured("Select an account to save draft.")
         }
+        let draftID = try await gmail.saveDraft(account: account, payload: payload)
+        statusMessage = "Draft saved"
+        return draftID
     }
 
     // MARK: - Labels
@@ -708,7 +730,7 @@ public final class MailViewModel {
 
     private func startPolling() {
         pollTask?.cancel()
-        guard !accounts.isEmpty else { return }
+        guard !accounts.isEmpty, settings.pollIntervalSeconds > 0 else { return }
         let interval = max(30, settings.pollIntervalSeconds)
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
