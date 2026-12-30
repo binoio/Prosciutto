@@ -1,0 +1,37 @@
+name: macOS App
+
+# The SwiftUI app itself can only be compiled on macOS, so CI covers the
+# platform-independent ProsciuttoCore module (models, PKCE/OAuth2, MIME codecs,
+# Gmail & People REST clients, unified mailbox aggregation, autocomplete) inside
+# a Linux container.
+on:
+  push:
+    paths:
+      - "ProsciuttoApp/**"
+      - ".github/workflows/macos-app.yaml"
+    branches:
+      - main
+      - feature/*
+      - hotfix/*
+      - release/*
+  pull_request:
+    paths:
+      - "ProsciuttoApp/**"
+      - ".github/workflows/macos-app.yaml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-tests:
+    name: ProsciuttoCore tests (Linux container)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build test image
+        run: docker build -t prosciutto-core-tests -f ProsciuttoApp/Dockerfile ProsciuttoApp
+
+      - name: Run tests
+        run: docker run --rm prosciutto-core-tests

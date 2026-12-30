@@ -13,3 +13,6 @@ ralph.yml
 PROMPT.md
 __pycache__/
 .cache_dir/
+dist/
+ProsciuttoApp/.build/
+ProsciuttoApp/.swiftpm/
