@@ -56,6 +56,27 @@ VERSION="${APP_VERSION:-$(tr -d '[:space:]' < "${APP_DIR}/VERSION")}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${CONTENTS}/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" "${CONTENTS}/Info.plist"
 
+# Optional preconfigured Google Desktop OAuth credentials (loaded from env or ProsciuttoApp/.env.oauth)
+if [[ -z "${GOOGLE_CLIENT_ID:-}" && -f "${APP_DIR}/.env.oauth" ]]; then
+    set -a
+    source "${APP_DIR}/.env.oauth"
+    set +a
+elif [[ -z "${GOOGLE_CLIENT_ID:-}" && -f "${REPO_ROOT}/.env" ]]; then
+    set -a
+    source "${REPO_ROOT}/.env"
+    set +a
+fi
+
+if [[ -n "${GOOGLE_CLIENT_ID:-}" ]]; then
+    echo "==> Embedding preconfigured Google Desktop OAuth Client ID"
+    /usr/libexec/PlistBuddy -c "Delete :ProsciuttoGoogleClientID" "${CONTENTS}/Info.plist" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :ProsciuttoGoogleClientID string ${GOOGLE_CLIENT_ID}" "${CONTENTS}/Info.plist"
+fi
+if [[ -n "${GOOGLE_CLIENT_SECRET:-}" ]]; then
+    /usr/libexec/PlistBuddy -c "Delete :ProsciuttoGoogleClientSecret" "${CONTENTS}/Info.plist" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :ProsciuttoGoogleClientSecret string ${GOOGLE_CLIENT_SECRET}" "${CONTENTS}/Info.plist"
+fi
+
 if [[ -n "${SPARKLE_FEED_URL:-}" ]]; then
     /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "${CONTENTS}/Info.plist" 2>/dev/null || true
     /usr/libexec/PlistBuddy -c "Add :SUFeedURL string ${SPARKLE_FEED_URL}" "${CONTENTS}/Info.plist"

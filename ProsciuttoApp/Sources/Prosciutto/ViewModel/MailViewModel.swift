@@ -93,22 +93,49 @@ public final class MailViewModel {
         self.contacts = ContactsService(transport: transport, gmail: gmailClient, store: store)
     }
 
-    public func bootstrap() async {
+    public var isUsingBundledOAuth: Bool {
+        let bundled = Self.bundledOAuthConfiguration()
+        return bundled.isConfigured && settings.oauth.clientID == bundled.clientID
+    }
+
+    public static func bundledOAuthConfiguration(bundle: Bundle = .main) -> OAuthConfiguration {
+        let clientID = (bundle.object(forInfoDictionaryKey: "ProsciuttoGoogleClientID") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let clientSecret = (bundle.object(forInfoDictionaryKey: "ProsciuttoGoogleClientSecret") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return OAuthConfiguration(
+            clientID: clientID,
+            clientSecret: clientSecret,
+            appType: .desktop
+        )
+    }
+
+    public func bootstrap(bundle: Bundle = .main) async {
         settings = await store.settings()
         accounts = await store.accounts()
         stats = await store.stats()
 
-        // Seed OAuth Client ID from environment if not yet saved in settings.
-        if !settings.oauth.isConfigured,
-           let envID = ProcessInfo.processInfo.environment["GOOGLE_CLIENT_ID"], !envID.isEmpty {
-            settings.oauth.clientID = envID
-            if let envSecret = ProcessInfo.processInfo.environment["GOOGLE_CLIENT_SECRET"] {
-                settings.oauth.clientSecret = envSecret
+        // Seed OAuth credentials from environment variables or bundled Info.plist
+        // when the user has not explicitly configured custom credentials.
+        if !settings.oauth.isConfigured {
+            if let envID = ProcessInfo.processInfo.environment["GOOGLE_CLIENT_ID"], !envID.isEmpty {
+                settings.oauth.clientID = envID
+                if let envSecret = ProcessInfo.processInfo.environment["GOOGLE_CLIENT_SECRET"] {
+                    settings.oauth.clientSecret = envSecret
+                }
+                if ProcessInfo.processInfo.environment["OAUTH_APP_TYPE"] == "web" {
+                    settings.oauth.appType = .web
+                }
+                try? await store.updateSettings(settings)
+            } else {
+                let bundled = Self.bundledOAuthConfiguration(bundle: bundle)
+                if bundled.isConfigured {
+                    settings.oauth.clientID = bundled.clientID
+                    settings.oauth.clientSecret = bundled.clientSecret
+                    settings.oauth.appType = bundled.appType
+                    try? await store.updateSettings(settings)
+                }
             }
-            if ProcessInfo.processInfo.environment["OAUTH_APP_TYPE"] == "web" {
-                settings.oauth.appType = .web
-            }
-            try? await store.updateSettings(settings)
         }
 
         if !accounts.isEmpty {

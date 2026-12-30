@@ -33,34 +33,27 @@ struct OnboardingView: View {
                     .frame(maxWidth: 440)
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                stepRow(
-                    number: "1",
-                    title: "Configure Google OAuth Client ID",
-                    subtitle: viewModel.settings.oauth.isConfigured
-                        ? "Configured (\(viewModel.settings.oauth.appType.displayName))"
-                        : "Add your Google Desktop App Client ID in Settings (⌘,).",
-                    done: viewModel.settings.oauth.isConfigured
-                )
-                stepRow(
-                    number: "2",
-                    title: "Connect one or more Gmail accounts",
-                    subtitle: "Sign in securely via Google OAuth2 with PKCE. Tokens are stored in your macOS Keychain.",
-                    done: !viewModel.accounts.isEmpty
-                )
+            if !viewModel.settings.oauth.isConfigured {
+                VStack(alignment: .leading, spacing: 12) {
+                    stepRow(
+                        number: "1",
+                        title: "Configure Google OAuth Client ID",
+                        subtitle: "Add your Google Desktop App Client ID in Settings (⌘,).",
+                        done: false
+                    )
+                    stepRow(
+                        number: "2",
+                        title: "Connect one or more Gmail accounts",
+                        subtitle: "Sign in securely via Google OAuth2 with PKCE. Tokens are stored in your macOS Keychain.",
+                        done: !viewModel.accounts.isEmpty
+                    )
+                }
+                .padding(20)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(maxWidth: 480)
             }
-            .padding(20)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .frame(maxWidth: 480)
 
             HStack(spacing: 12) {
-                Button {
-                    openSettings()
-                } label: {
-                    Label("Open Settings", systemImage: "gearshape")
-                }
-                .controlSize(.large)
-
                 Button {
                     Task { await viewModel.startGoogleSignIn() }
                 } label: {
@@ -69,13 +62,26 @@ struct OnboardingView: View {
                             .controlSize(.small)
                             .padding(.horizontal, 4)
                     } else {
-                        Label("Add Gmail Account", systemImage: "person.badge.plus")
+                        Label("Sign in with Google", systemImage: "person.badge.plus")
                     }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.prosciuttoAccent)
                 .controlSize(.large)
                 .disabled(!viewModel.settings.oauth.isConfigured || viewModel.isSigningIn)
+
+                Button {
+                    openSettings()
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .controlSize(.large)
+            }
+
+            if viewModel.settings.oauth.isConfigured {
+                Text("Tokens are stored securely in your macOS Keychain. You can connect multiple Gmail accounts.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             if let error = viewModel.errorMessage {

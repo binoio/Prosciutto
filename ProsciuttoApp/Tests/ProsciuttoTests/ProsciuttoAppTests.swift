@@ -22,4 +22,10 @@ final class ProsciuttoAppTests: XCTestCase {
         await vm.saveSettings(updated)
         XCTAssertTrue(vm.settings.oauth.isConfigured)
     }
+
+    func testBundledOAuthConfigurationDefaultsToEmptyWhenUnset() {
+        let config = MailViewModel.bundledOAuthConfiguration(bundle: .main)
+        XCTAssertEqual(config.appType, .desktop)
+        XCTAssertFalse(config.isConfigured)
+    }
 }

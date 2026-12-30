@@ -4,3 +4,4 @@
 *.xcworkspace/
 build/
 dist/
+.env.oauth
