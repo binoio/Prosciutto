@@ -33,7 +33,7 @@ struct OnboardingView: View {
                     .frame(maxWidth: 440)
             }
 
-            if !viewModel.settings.oauth.isConfigured {
+            if !viewModel.isOAuthReady {
                 VStack(alignment: .leading, spacing: 12) {
                     stepRow(
                         number: "1",
@@ -68,7 +68,7 @@ struct OnboardingView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.prosciuttoAccent)
                 .controlSize(.large)
-                .disabled(!viewModel.settings.oauth.isConfigured || viewModel.isSigningIn)
+                .disabled(!viewModel.isOAuthReady || viewModel.isSigningIn)
 
                 Button {
                     openSettings()
@@ -78,7 +78,7 @@ struct OnboardingView: View {
                 .controlSize(.large)
             }
 
-            if viewModel.settings.oauth.isConfigured {
+            if viewModel.isOAuthReady {
                 Text("Tokens are stored securely in your macOS Keychain. You can connect multiple Gmail accounts.")
                     .font(.caption)
                     .foregroundStyle(.secondary)

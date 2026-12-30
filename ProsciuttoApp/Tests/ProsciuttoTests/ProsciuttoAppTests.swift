@@ -28,4 +28,26 @@ final class ProsciuttoAppTests: XCTestCase {
         XCTAssertEqual(config.appType, .desktop)
         XCTAssertFalse(config.isConfigured)
     }
+
+    /// Regression test: LoopbackOAuthServer must bind to 127.0.0.1:0 cleanly
+    /// and receive an HTTP GET /callback without failing with NWListener EINVAL.
+    func testLoopbackOAuthServerBindsAndReceivesCallback() async throws {
+        let server = LoopbackOAuthServer()
+        let port = try server.bindLoopbackSocket()
+        XCTAssertGreaterThan(port, 0)
+
+        let waitTask = Task {
+            try await server.waitForCallback(port: port)
+        }
+
+        let callbackURL = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/callback?code=auth-code-123&state=state-xyz"))
+        let (data, response) = try await URLSession.shared.data(from: callbackURL)
+        let http = try XCTUnwrap(response as? HTTPURLResponse)
+        XCTAssertEqual(http.statusCode, 200)
+        XCTAssertTrue(String(data: data, encoding: .utf8)?.contains("Signed in to Prosciutto") == true)
+
+        let result = try await waitTask.value
+        XCTAssertEqual(result.code, "auth-code-123")
+        XCTAssertEqual(result.state, "state-xyz")
+    }
 }

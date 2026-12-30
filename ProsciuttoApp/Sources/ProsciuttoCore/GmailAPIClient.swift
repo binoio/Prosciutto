@@ -7,17 +7,20 @@ public struct GmailAPIClient: Sendable {
     private let oauthClient: GoogleOAuthClient
     private let tokenStore: TokenStore
     private let store: MailStore
+    private let fallbackOAuthConfiguration: OAuthConfiguration?
 
     public init(
         transport: HTTPTransport = URLSessionHTTPTransport(),
         oauthClient: GoogleOAuthClient? = nil,
         tokenStore: TokenStore,
-        store: MailStore
+        store: MailStore,
+        fallbackOAuthConfiguration: OAuthConfiguration? = nil
     ) {
         self.transport = transport
         self.oauthClient = oauthClient ?? GoogleOAuthClient(transport: transport)
         self.tokenStore = tokenStore
         self.store = store
+        self.fallbackOAuthConfiguration = fallbackOAuthConfiguration
     }
 
     // MARK: - Token Resolution
@@ -29,7 +32,8 @@ public struct GmailAPIClient: Sendable {
         if !current.isExpired() {
             return current.accessToken
         }
-        let config = await store.settings().oauth
+        let saved = await store.settings().oauth
+        let config = saved.isConfigured ? saved : (fallbackOAuthConfiguration ?? saved)
         let refreshed = try await oauthClient.refreshToken(current, configuration: config)
         try await tokenStore.saveToken(refreshed, for: account.id)
         return refreshed.accessToken

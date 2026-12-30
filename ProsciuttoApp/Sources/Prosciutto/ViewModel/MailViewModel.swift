@@ -76,26 +76,61 @@ public final class MailViewModel {
         return messages.first { $0.compositeID == id }
     }
 
+    private let bundledOAuth: OAuthConfiguration
+
     // MARK: - Init
 
     public init(
         store: MailStore = MailStore(),
         tokenStore: TokenStore = KeychainTokenStore(),
-        transport: HTTPTransport = URLSessionHTTPTransport()
+        transport: HTTPTransport = URLSessionHTTPTransport(),
+        bundle: Bundle = .main
     ) {
         self.store = store
         self.tokenStore = tokenStore
+        let bundled = Self.bundledOAuthConfiguration(bundle: bundle)
+        self.bundledOAuth = bundled
         let oauth = GoogleOAuthClient(transport: transport)
         self.oauthClient = oauth
-        let gmailClient = GmailAPIClient(transport: transport, oauthClient: oauth, tokenStore: tokenStore, store: store)
+        let gmailClient = GmailAPIClient(
+            transport: transport,
+            oauthClient: oauth,
+            tokenStore: tokenStore,
+            store: store,
+            fallbackOAuthConfiguration: bundled.isConfigured ? bundled : nil
+        )
         self.gmail = gmailClient
         self.unified = UnifiedMailService(gmail: gmailClient, store: store)
         self.contacts = ContactsService(transport: transport, gmail: gmailClient, store: store)
     }
 
-    public var isUsingBundledOAuth: Bool {
-        let bundled = Self.bundledOAuthConfiguration()
-        return bundled.isConfigured && settings.oauth.clientID == bundled.clientID
+    public var hasBundledOAuth: Bool {
+        bundledOAuth.isConfigured
+    }
+
+    /// Resolves OAuth credentials at runtime without exposing bundled credentials in Settings or persisting them to state.json.
+    public var effectiveOAuthConfiguration: OAuthConfiguration {
+        if bundledOAuth.isConfigured {
+            var config = bundledOAuth
+            config.enableDeletionScope = settings.oauth.enableDeletionScope
+            return config
+        }
+        if settings.oauth.isConfigured {
+            return settings.oauth
+        }
+        if let envID = ProcessInfo.processInfo.environment["GOOGLE_CLIENT_ID"], !envID.isEmpty {
+            return OAuthConfiguration(
+                clientID: envID,
+                clientSecret: ProcessInfo.processInfo.environment["GOOGLE_CLIENT_SECRET"] ?? "",
+                appType: ProcessInfo.processInfo.environment["OAUTH_APP_TYPE"] == "web" ? .web : .desktop,
+                enableDeletionScope: settings.oauth.enableDeletionScope
+            )
+        }
+        return settings.oauth
+    }
+
+    public var isOAuthReady: Bool {
+        effectiveOAuthConfiguration.isConfigured
     }
 
     public static func bundledOAuthConfiguration(bundle: Bundle = .main) -> OAuthConfiguration {
@@ -110,32 +145,16 @@ public final class MailViewModel {
         )
     }
 
-    public func bootstrap(bundle: Bundle = .main) async {
+    public func bootstrap() async {
         settings = await store.settings()
         accounts = await store.accounts()
         stats = await store.stats()
 
-        // Seed OAuth credentials from environment variables or bundled Info.plist
-        // when the user has not explicitly configured custom credentials.
-        if !settings.oauth.isConfigured {
-            if let envID = ProcessInfo.processInfo.environment["GOOGLE_CLIENT_ID"], !envID.isEmpty {
-                settings.oauth.clientID = envID
-                if let envSecret = ProcessInfo.processInfo.environment["GOOGLE_CLIENT_SECRET"] {
-                    settings.oauth.clientSecret = envSecret
-                }
-                if ProcessInfo.processInfo.environment["OAUTH_APP_TYPE"] == "web" {
-                    settings.oauth.appType = .web
-                }
-                try? await store.updateSettings(settings)
-            } else {
-                let bundled = Self.bundledOAuthConfiguration(bundle: bundle)
-                if bundled.isConfigured {
-                    settings.oauth.clientID = bundled.clientID
-                    settings.oauth.clientSecret = bundled.clientSecret
-                    settings.oauth.appType = bundled.appType
-                    try? await store.updateSettings(settings)
-                }
-            }
+        // Scrub any previously persisted bundled credentials from state.json so they are never exposed in Settings.
+        if bundledOAuth.isConfigured && (!settings.oauth.clientID.isEmpty || !settings.oauth.clientSecret.isEmpty) {
+            settings.oauth.clientID = ""
+            settings.oauth.clientSecret = ""
+            try? await store.updateSettings(settings)
         }
 
         if !accounts.isEmpty {
@@ -150,7 +169,8 @@ public final class MailViewModel {
 
     public func startGoogleSignIn() async {
         errorMessage = nil
-        guard settings.oauth.isConfigured else {
+        let oauthConfig = effectiveOAuthConfiguration
+        guard oauthConfig.isConfigured else {
             errorMessage = "Enter your Google OAuth Client ID in Settings (⌘,) before adding an account."
             return
         }
@@ -162,7 +182,7 @@ public final class MailViewModel {
 
         do {
             let (token, userInfo) = try await server.authorize(
-                configuration: settings.oauth,
+                configuration: oauthConfig,
                 oauthClient: oauthClient
             )
             let newAccount = MailAccount(

@@ -12,8 +12,10 @@ struct SettingsView: View {
             accountsTab
                 .tabItem { Label("Accounts", systemImage: "person.2") }
 
-            oauthTab
-                .tabItem { Label("Google OAuth", systemImage: "key.fill") }
+            if !viewModel.hasBundledOAuth {
+                oauthTab
+                    .tabItem { Label("Google OAuth", systemImage: "key.fill") }
+            }
 
             generalTab
                 .tabItem { Label("General", systemImage: "gearshape") }
@@ -51,7 +53,7 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.prosciuttoAccent)
-                    .disabled(!viewModel.settings.oauth.isConfigured)
+                    .disabled(!viewModel.isOAuthReady)
                 }
             }
 
@@ -60,7 +62,7 @@ struct SettingsView: View {
                     "No Accounts Connected",
                     systemImage: "person.crop.circle.badge.plus",
                     description: Text(
-                        viewModel.settings.oauth.isConfigured
+                        viewModel.isOAuthReady
                             ? "Click Add Account to sign in with Google."
                             : "Configure your Google OAuth Client ID in the Google OAuth tab first."
                     )
@@ -202,6 +204,18 @@ struct SettingsView: View {
                     "Local Storage",
                     value: ByteCountFormatter.string(fromByteCount: viewModel.stats.storeSizeBytes, countStyle: .file)
                 )
+            }
+
+            if viewModel.hasBundledOAuth {
+                Section("Permissions") {
+                    Toggle("Enable Permanent Deletion Scope (requires re-signing in)", isOn: Binding(
+                        get: { draftSettings.oauth.enableDeletionScope },
+                        set: { enabled in
+                            draftSettings.oauth.enableDeletionScope = enabled
+                            Task { await viewModel.saveSettings(draftSettings) }
+                        }
+                    ))
+                }
             }
 
             Section("Maintenance") {
