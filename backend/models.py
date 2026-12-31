@@ -1,7 +1,7 @@
 from typing import Optional, List
 from sqlmodel import Field, SQLModel, Relationship
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 class Account(SQLModel, table=True):
     __table_args__ = {"extend_existing": True}
@@ -23,7 +23,7 @@ class RecentContact(SQLModel, table=True):
     account_id: int = Field(foreign_key="account.id")
     email: str
     name: Optional[str] = None
-    last_interacted: datetime = Field(default_factory=datetime.utcnow)
+    last_interacted: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class GoogleContact(SQLModel, table=True):
     __table_args__ = {"extend_existing": True}
@@ -48,7 +48,7 @@ class PushSubscription(SQLModel, table=True):
     p256dh: str
     auth: str
     user_agent: Optional[str] = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class NewMailNotification(SQLModel, table=True):
     __table_args__ = {"extend_existing": True}
@@ -58,5 +58,5 @@ class NewMailNotification(SQLModel, table=True):
     account_email: str
     subject: Optional[str] = None
     sender: Optional[str] = None
-    discovered_at: datetime = Field(default_factory=datetime.utcnow)
+    discovered_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     is_seen: bool = Field(default=False)

@@ -6,7 +6,7 @@ from backend.db import get_session
 from backend.models import Account, NewMailNotification
 from sqlmodel import Session, SQLModel, create_engine
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 
 @pytest.fixture(name="session")
 def session_fixture():
@@ -114,7 +114,7 @@ def test_check_new_messages_endpoint(client: TestClient, session: Session):
         account_email="test@example.com",
         subject="Hello",
         sender="someone@test.com",
-        discovered_at=datetime.utcnow()
+        discovered_at=datetime.now(timezone.utc)
     )
     session.add(notif)
     session.commit()
