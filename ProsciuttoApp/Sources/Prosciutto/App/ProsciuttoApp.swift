@@ -52,6 +52,14 @@ struct ProsciuttoApp: App {
                 }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(viewModel.accounts.isEmpty)
+
+                Divider()
+
+                Button("Empty Trash…") {
+                    viewModel.requestEmptyTrashForCurrentScope()
+                }
+                .keyboardShortcut(.delete, modifiers: [.command, .shift])
+                .disabled(viewModel.accounts.isEmpty)
             }
 
             CommandMenu("Mailbox") {

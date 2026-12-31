@@ -34,16 +34,34 @@ struct ContentView: View {
             newLabelSheet
         }
         .confirmationDialog(
-            "Permanently empty \(viewModel.selectedMailbox.title)?",
-            isPresented: $showEmptyConfirm,
+            "Permanently empty \(viewModel.pendingEmptyTrashTarget?.displayTitle ?? viewModel.selectedMailbox.title)?",
+            isPresented: Binding(
+                get: { showEmptyConfirm || viewModel.pendingEmptyTrashTarget != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        showEmptyConfirm = false
+                        viewModel.pendingEmptyTrashTarget = nil
+                    }
+                }
+            ),
             titleVisibility: .visible
         ) {
-            Button("Empty \(viewModel.selectedMailbox.title)", role: .destructive) {
-                Task { await viewModel.emptyCurrentTrashOrSpam() }
+            Button(
+                "Empty \(viewModel.pendingEmptyTrashTarget?.displayTitle ?? viewModel.selectedMailbox.title)",
+                role: .destructive
+            ) {
+                if let target = viewModel.pendingEmptyTrashTarget {
+                    Task { await viewModel.performEmptyTrash(target) }
+                } else {
+                    Task { await viewModel.emptyCurrentTrashOrSpam() }
+                }
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel) {
+                showEmptyConfirm = false
+                viewModel.pendingEmptyTrashTarget = nil
+            }
         } message: {
-            Text("All messages in \(viewModel.selectedMailbox.title) will be permanently deleted and cannot be recovered.")
+            Text("All messages in \(viewModel.pendingEmptyTrashTarget?.displayTitle ?? viewModel.selectedMailbox.title) will be permanently deleted and cannot be recovered.")
         }
     }
 
@@ -60,6 +78,13 @@ struct ContentView: View {
                 ForEach(SystemMailbox.allCases) { mb in
                     Label(mb.title, systemImage: mb.systemImage)
                         .tag(MailboxSelection.unified(mb))
+                        .contextMenu {
+                            if mb == .trash {
+                                Button("Empty Trash…", role: .destructive) {
+                                    viewModel.requestEmptyTrash(target: .unified)
+                                }
+                            }
+                        }
                 }
             }
 
@@ -68,6 +93,13 @@ struct ContentView: View {
                     ForEach([SystemMailbox.inbox, .starred, .sent, .drafts, .spam, .trash, .allMail]) { mb in
                         Label(mb.title, systemImage: mb.systemImage)
                             .tag(MailboxSelection.accountSystem(accountID: account.id, mailbox: mb))
+                            .contextMenu {
+                                if mb == .trash {
+                                    Button("Empty Trash…", role: .destructive) {
+                                        viewModel.requestEmptyTrash(target: .account(account.id, account.effectiveDisplayName))
+                                    }
+                                }
+                            }
                     }
 
                     let labels = viewModel.userLabelsByAccount[account.id] ?? []
@@ -144,7 +176,11 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Empty \(viewModel.selectedMailbox.title)") {
-                        showEmptyConfirm = true
+                        if viewModel.selectedMailbox.gmailLabelID == "TRASH" {
+                            viewModel.requestEmptyTrashForCurrentScope()
+                        } else {
+                            showEmptyConfirm = true
+                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -178,14 +214,6 @@ struct ContentView: View {
                     ForEach(viewModel.messages, id: \.compositeID) { msg in
                         messageRow(msg)
                             .tag(msg.compositeID)
-                            .simultaneousGesture(
-                                TapGesture(count: 2).onEnded {
-                                    openWindow(id: "message-window", value: MessageWindowRequest(summary: msg))
-                                }
-                            )
-                            .contextMenu {
-                                messageContextMenu(for: msg)
-                            }
                     }
 
                     if viewModel.hasMoreMessages {
@@ -208,6 +236,18 @@ struct ContentView: View {
                     }
                 }
                 .listStyle(.inset)
+                .contextMenu(forSelectionType: String.self) { selectedIDs in
+                    let targets = viewModel.messages.filter { selectedIDs.contains($0.compositeID) }
+                    if let first = targets.first {
+                        messageContextMenu(for: first, targets: targets)
+                    }
+                } primaryAction: { selectedIDs in
+                    for id in selectedIDs {
+                        if let msg = viewModel.messages.first(where: { $0.compositeID == id }) {
+                            openWindow(id: "message-window", value: MessageWindowRequest(summary: msg))
+                        }
+                    }
+                }
                 .onChange(of: viewModel.selectedMessageIDs) { _, _ in
                     Task { await viewModel.openSelectedMessage() }
                 }
@@ -341,11 +381,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func messageContextMenu(for msg: MailMessageSummary) -> some View {
-        let targets = viewModel.selectedMessageIDs.contains(msg.compositeID)
-            ? viewModel.selectedSummaries()
-            : [msg]
-
+    private func messageContextMenu(for msg: MailMessageSummary, targets: [MailMessageSummary]) -> some View {
         Button("Open in New Window") {
             openWindow(id: "message-window", value: MessageWindowRequest(summary: msg))
         }

@@ -488,6 +488,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var markAsReadOnOpen: Bool
     public var useMacOSContacts: Bool
     public var showStatusBar: Bool
+    public var confirmBeforeEmptyTrash: Bool
 
     public init(
         oauth: OAuthConfiguration = OAuthConfiguration(),
@@ -496,7 +497,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         showMenuBarExtra: Bool = true,
         markAsReadOnOpen: Bool = true,
         useMacOSContacts: Bool = false,
-        showStatusBar: Bool = false
+        showStatusBar: Bool = false,
+        confirmBeforeEmptyTrash: Bool = true
     ) {
         self.oauth = oauth
         self.pollIntervalSeconds = pollIntervalSeconds
@@ -505,6 +507,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.markAsReadOnOpen = markAsReadOnOpen
         self.useMacOSContacts = useMacOSContacts
         self.showStatusBar = showStatusBar
+        self.confirmBeforeEmptyTrash = confirmBeforeEmptyTrash
     }
 
     public init(from decoder: Decoder) throws {
@@ -516,6 +519,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.markAsReadOnOpen = try container.decodeIfPresent(Bool.self, forKey: .markAsReadOnOpen) ?? true
         self.useMacOSContacts = try container.decodeIfPresent(Bool.self, forKey: .useMacOSContacts) ?? false
         self.showStatusBar = try container.decodeIfPresent(Bool.self, forKey: .showStatusBar) ?? false
+        self.confirmBeforeEmptyTrash = try container.decodeIfPresent(Bool.self, forKey: .confirmBeforeEmptyTrash) ?? true
     }
 }
 
@@ -565,7 +569,7 @@ public enum ProsciuttoError: Error, LocalizedError, Sendable, Equatable {
         case .invalidURL(let url): return "Invalid URL: \(url)"
         case .invalidResponse(let msg): return "Invalid response: \(msg)"
         case .rateLimited: return "Gmail API rate limit exceeded. Please wait a moment and try again."
-        case .insufficientPermissions: return "Insufficient Gmail permissions. Enable Deletion Scope in Settings and re-authenticate if permanently deleting."
+        case .insufficientPermissions: return "Insufficient Gmail permissions. Enable Permanently Emptying Trash in Settings and re-authenticate."
         }
     }
 }

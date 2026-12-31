@@ -62,6 +62,15 @@ struct SettingsView: View {
                     }
                 ))
 
+                Toggle("Confirm before emptying Trash", isOn: Binding(
+                    get: { viewModel.settings.confirmBeforeEmptyTrash },
+                    set: { newValue in
+                        var updated = viewModel.settings
+                        updated.confirmBeforeEmptyTrash = newValue
+                        Task { await viewModel.saveSettings(updated) }
+                    }
+                ))
+
                 Picker("Check for new mail", selection: Binding(
                     get: { normalizedPollInterval(viewModel.settings.pollIntervalSeconds) },
                     set: { newValue in
@@ -266,7 +275,7 @@ struct SettingsView: View {
                 )
                 .textFieldStyle(.roundedBorder)
 
-                Toggle("Enable Permanent Deletion Scope (mail.google.com)", isOn: $draftOAuth.enableDeletionScope)
+                Toggle("Enable Permanently Emptying Trash (mail.google.com)", isOn: $draftOAuth.enableDeletionScope)
             }
 
             Section {
@@ -306,7 +315,7 @@ struct SettingsView: View {
 
             if viewModel.hasBundledOAuth {
                 Section("Permissions") {
-                    Toggle("Enable Permanent Deletion Scope (requires re-signing in)", isOn: Binding(
+                    Toggle("Enable Permanently Emptying Trash (requires re-signing in)", isOn: Binding(
                         get: { viewModel.settings.oauth.enableDeletionScope },
                         set: { enabled in
                             var updated = viewModel.settings

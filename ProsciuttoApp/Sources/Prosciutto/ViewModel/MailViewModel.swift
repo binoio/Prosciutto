@@ -48,10 +48,25 @@ public final class MailViewModel {
     public var statusMessage: String?
     public var errorMessage: String?
 
+    public enum EmptyTrashTarget: Equatable, Sendable {
+        case unified
+        case account(UUID, String)
+
+        public var displayTitle: String {
+            switch self {
+            case .unified: return "Trash"
+            case .account(_, let name): return "Trash (\(name))"
+            }
+        }
+    }
+
     // New Label sheet
     public var isPresentingNewLabel: Bool = false
     public var newLabelAccountID: UUID?
     public var newLabelName: String = ""
+
+    // Empty Trash confirmation
+    public var pendingEmptyTrashTarget: EmptyTrashTarget? = nil
 
     // Pagination tokens
     private var singlePageToken: String?
@@ -666,6 +681,47 @@ public final class MailViewModel {
             }
         }
         removeFromList(targets)
+    }
+
+    public func requestEmptyTrash(target: EmptyTrashTarget) {
+        if settings.confirmBeforeEmptyTrash {
+            pendingEmptyTrashTarget = target
+        } else {
+            Task { await performEmptyTrash(target) }
+        }
+    }
+
+    public func requestEmptyTrashForCurrentScope() {
+        switch selectedMailbox {
+        case .accountSystem(let id, _), .accountLabel(let id, _):
+            let name = account(for: id)?.effectiveDisplayName ?? "Account"
+            requestEmptyTrash(target: .account(id, name))
+        case .unified:
+            requestEmptyTrash(target: .unified)
+        }
+    }
+
+    public func performEmptyTrash(_ target: EmptyTrashTarget) async {
+        pendingEmptyTrashTarget = nil
+        statusMessage = "Emptying \(target.displayTitle)…"
+        errorMessage = nil
+        do {
+            let count: Int
+            switch target {
+            case .unified:
+                count = try await unified.emptyUnifiedLabel("TRASH")
+            case .account(let accountID, _):
+                guard let account = accounts.first(where: { $0.id == accountID }) else { return }
+                count = try await gmail.emptyLabel(account: account, labelID: "TRASH")
+            }
+            statusMessage = "Permanently deleted \(count) message\(count == 1 ? "" : "s") from \(target.displayTitle)"
+            if selectedMailbox.gmailLabelID == "TRASH" {
+                await loadMessages(refresh: true)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            statusMessage = nil
+        }
     }
 
     public func emptyCurrentTrashOrSpam() async {
