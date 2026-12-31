@@ -91,6 +91,11 @@ public struct OAuthToken: Codable, Sendable, Equatable {
     public func isExpired(now: Date = Date(), skewSeconds: TimeInterval = 60) -> Bool {
         expiresAt.timeIntervalSince(now) <= skewSeconds
     }
+
+    public var hasPermanentDeletionScope: Bool {
+        guard let scope else { return false }
+        return scope.split(separator: " ").contains("https://mail.google.com/")
+    }
 }
 
 public struct MailAccount: Codable, Sendable, Equatable, Identifiable, Hashable {

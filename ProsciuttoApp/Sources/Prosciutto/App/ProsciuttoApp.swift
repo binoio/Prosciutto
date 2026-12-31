@@ -8,7 +8,7 @@ struct ProsciuttoApp: App {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        Window("Prosciutto", id: "main") {
+        WindowGroup("Prosciutto", id: "main") {
             ContentView(viewModel: viewModel)
                 .frame(minWidth: 960, minHeight: 620)
                 .task {
@@ -53,20 +53,26 @@ struct ProsciuttoApp: App {
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(viewModel.accounts.isEmpty)
 
+                Button("New Prosciutto Window") {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+
                 Divider()
 
                 Button("Empty Trash…") {
                     viewModel.requestEmptyTrashForCurrentScope()
                 }
                 .keyboardShortcut(.delete, modifiers: [.command, .shift])
-                .disabled(viewModel.accounts.isEmpty)
+                .disabled(!viewModel.canEmptyTrashForCurrentScope)
             }
 
             CommandMenu("Mailbox") {
                 Button("Check Messages") {
                     Task { await viewModel.loadMessages(refresh: true) }
                 }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .keyboardShortcut("n", modifiers: [.command, .shift, .option])
 
                 Divider()
 

@@ -46,6 +46,20 @@ final class ProsciuttoCoreTests: XCTestCase {
         let config = OAuthConfiguration(clientID: "abc", enableDeletionScope: true)
         XCTAssertTrue(config.requestedScopes.contains("https://mail.google.com/"))
         XCTAssertFalse(config.requestedScopes.contains("https://www.googleapis.com/auth/gmail.modify"))
+
+        let withoutDeletion = OAuthToken(
+            accessToken: "t1",
+            expiresAt: Date().addingTimeInterval(3600),
+            scope: "openid https://www.googleapis.com/auth/gmail.modify"
+        )
+        XCTAssertFalse(withoutDeletion.hasPermanentDeletionScope)
+
+        let withDeletion = OAuthToken(
+            accessToken: "t2",
+            expiresAt: Date().addingTimeInterval(3600),
+            scope: "openid https://mail.google.com/"
+        )
+        XCTAssertTrue(withDeletion.hasPermanentDeletionScope)
     }
 
     // MARK: - MIME & Contacts Extraction

@@ -65,8 +65,9 @@ public final class MailViewModel {
     public var newLabelAccountID: UUID?
     public var newLabelName: String = ""
 
-    // Empty Trash confirmation
+    // Empty Trash confirmation & scope tracking
     public var pendingEmptyTrashTarget: EmptyTrashTarget? = nil
+    public var accountsWithDeletionScope: Set<UUID> = []
 
     // Pagination tokens
     private var singlePageToken: String?
@@ -179,6 +180,7 @@ public final class MailViewModel {
         }
 
         await refreshMacOSContactsState()
+        await refreshGrantedScopes()
 
         if !accounts.isEmpty {
             NotificationManager.shared.requestAuthorizationIfNeeded()
@@ -223,6 +225,7 @@ public final class MailViewModel {
             }
 
             accounts = await store.accounts()
+            await refreshGrantedScopes()
             stats = await store.stats()
             statusMessage = "Connected \(saved.email)"
             NotificationManager.shared.requestAuthorizationIfNeeded()
@@ -258,6 +261,7 @@ public final class MailViewModel {
             try await tokenStore.deleteToken(for: account.id)
             try await store.removeAccount(id: account.id)
             accounts = await store.accounts()
+            await refreshGrantedScopes()
             userLabelsByAccount.removeValue(forKey: account.id)
             stats = await store.stats()
             if case .accountSystem(let id, _) = selectedMailbox, id == account.id {
@@ -683,7 +687,43 @@ public final class MailViewModel {
         removeFromList(targets)
     }
 
+    public func refreshGrantedScopes() async {
+        var granted = Set<UUID>()
+        for account in accounts {
+            if let token = try? await tokenStore.loadToken(for: account.id),
+               token.hasPermanentDeletionScope {
+                granted.insert(account.id)
+            }
+        }
+        accountsWithDeletionScope = granted
+    }
+
+    public func canEmptyTrash(for target: EmptyTrashTarget) -> Bool {
+        switch target {
+        case .account(let id, _):
+            return accountsWithDeletionScope.contains(id)
+        case .unified:
+            let active = accounts.filter(\.isActive)
+            return !active.isEmpty && active.allSatisfy { accountsWithDeletionScope.contains($0.id) }
+        }
+    }
+
+    public var currentEmptyTrashTarget: EmptyTrashTarget {
+        switch selectedMailbox {
+        case .accountSystem(let id, _), .accountLabel(let id, _):
+            let name = account(for: id)?.effectiveDisplayName ?? "Account"
+            return .account(id, name)
+        case .unified:
+            return .unified
+        }
+    }
+
+    public var canEmptyTrashForCurrentScope: Bool {
+        canEmptyTrash(for: currentEmptyTrashTarget)
+    }
+
     public func requestEmptyTrash(target: EmptyTrashTarget) {
+        guard canEmptyTrash(for: target) else { return }
         if settings.confirmBeforeEmptyTrash {
             pendingEmptyTrashTarget = target
         } else {
@@ -692,13 +732,7 @@ public final class MailViewModel {
     }
 
     public func requestEmptyTrashForCurrentScope() {
-        switch selectedMailbox {
-        case .accountSystem(let id, _), .accountLabel(let id, _):
-            let name = account(for: id)?.effectiveDisplayName ?? "Account"
-            requestEmptyTrash(target: .account(id, name))
-        case .unified:
-            requestEmptyTrash(target: .unified)
-        }
+        requestEmptyTrash(target: currentEmptyTrashTarget)
     }
 
     public func performEmptyTrash(_ target: EmptyTrashTarget) async {

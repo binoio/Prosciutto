@@ -83,6 +83,7 @@ struct ContentView: View {
                                 Button("Empty Trash…", role: .destructive) {
                                     viewModel.requestEmptyTrash(target: .unified)
                                 }
+                                .disabled(!viewModel.canEmptyTrash(for: .unified))
                             }
                         }
                 }
@@ -95,9 +96,11 @@ struct ContentView: View {
                             .tag(MailboxSelection.accountSystem(accountID: account.id, mailbox: mb))
                             .contextMenu {
                                 if mb == .trash {
+                                    let target = MailViewModel.EmptyTrashTarget.account(account.id, account.effectiveDisplayName)
                                     Button("Empty Trash…", role: .destructive) {
-                                        viewModel.requestEmptyTrash(target: .account(account.id, account.effectiveDisplayName))
+                                        viewModel.requestEmptyTrash(target: target)
                                     }
+                                    .disabled(!viewModel.canEmptyTrash(for: target))
                                 }
                             }
                     }
@@ -184,6 +187,12 @@ struct ContentView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .disabled(viewModel.selectedMailbox.gmailLabelID == "TRASH" && !viewModel.canEmptyTrashForCurrentScope)
+                    .help(
+                        viewModel.selectedMailbox.gmailLabelID == "TRASH" && !viewModel.canEmptyTrashForCurrentScope
+                            ? "Enable Permanently Emptying Trash in Settings → Advanced and re-sign in to enable this action."
+                            : "Permanently delete all messages in \(viewModel.selectedMailbox.title)"
+                    )
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -279,7 +288,7 @@ struct ContentView: View {
                         )
                 }
                 .disabled(viewModel.isLoadingList)
-                .help("Check Messages (⇧⌘N)")
+                .help("Check Messages (⇧⌥⌘N)")
 
                 if !viewModel.selectedMessageIDs.isEmpty {
                     let targets = viewModel.selectedSummaries()
