@@ -167,8 +167,8 @@ public final class MailViewModel {
 
         if !accounts.isEmpty {
             NotificationManager.shared.requestAuthorizationIfNeeded()
-            await refreshLabelsForAllAccounts()
-            await loadMessages(refresh: true)
+            await refreshLabelsForAllAccounts(forceRefresh: false)
+            await loadMessages(refresh: false)
             startPolling()
         }
     }
@@ -367,7 +367,8 @@ public final class MailViewModel {
         selectedMailbox = mailbox
         selectedMessageIDs.removeAll()
         activeMessageDetail = nil
-        await loadMessages(refresh: true)
+        // Use strategic folder cache on mailbox switches; Check Messages (⌘⇧N) forces a fresh fetch.
+        await loadMessages(refresh: false)
     }
 
     public func loadMessages(refresh: Bool = false) async {
@@ -395,10 +396,8 @@ public final class MailViewModel {
                 statusMessage = nil
             }
         }
-        if refresh {
-            singlePageToken = nil
-            unifiedPageTokens = [:]
-        }
+        singlePageToken = nil
+        unifiedPageTokens = [:]
 
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let activeQuery = query.isEmpty ? nil : query
@@ -409,7 +408,8 @@ public final class MailViewModel {
             case .unified(let mb):
                 let result = try await unified.fetchUnifiedMessages(
                     labelID: activeQuery == nil ? mb.gmailLabelID : nil,
-                    query: activeQuery
+                    query: activeQuery,
+                    useCache: !refresh
                 )
                 messages = result.messages
                 unifiedPageTokens = result.nextPageTokens
@@ -419,7 +419,8 @@ public final class MailViewModel {
                 let page = try await gmail.listMessages(
                     account: account,
                     labelID: activeQuery == nil ? mb.gmailLabelID : nil,
-                    query: activeQuery
+                    query: activeQuery,
+                    useCache: !refresh
                 )
                 messages = page.messages
                 singlePageToken = page.nextPageToken
@@ -429,7 +430,8 @@ public final class MailViewModel {
                 let page = try await gmail.listMessages(
                     account: account,
                     labelID: activeQuery == nil ? label.id : nil,
-                    query: activeQuery
+                    query: activeQuery,
+                    useCache: !refresh
                 )
                 messages = page.messages
                 singlePageToken = page.nextPageToken
@@ -801,14 +803,14 @@ public final class MailViewModel {
 
     // MARK: - Labels
 
-    public func refreshLabelsForAllAccounts() async {
+    public func refreshLabelsForAllAccounts(forceRefresh: Bool = false) async {
         for account in accounts {
-            await refreshLabels(for: account)
+            await refreshLabels(for: account, forceRefresh: forceRefresh)
         }
     }
 
-    public func refreshLabels(for account: MailAccount) async {
-        if let labels = try? await gmail.listUserLabels(account: account) {
+    public func refreshLabels(for account: MailAccount, forceRefresh: Bool = false) async {
+        if let labels = try? await gmail.listUserLabels(account: account, useCache: !forceRefresh) {
             userLabelsByAccount[account.id] = labels
         }
     }

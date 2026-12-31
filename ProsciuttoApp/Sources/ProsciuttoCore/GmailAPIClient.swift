@@ -92,16 +92,25 @@ public struct GmailAPIClient: Sendable {
         labelID: String? = nil,
         query: String? = nil,
         pageToken: String? = nil,
-        maxResults: Int = 25
+        maxResults: Int = 25,
+        useCache: Bool = true
     ) async throws -> MessagePage {
+        let trimmedQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isSearch = !trimmedQuery.isEmpty
+
+        if useCache && !isSearch,
+           let cached = await store.cachedFolderPage(accountID: account.id, labelID: labelID, pageToken: pageToken) {
+            return cached
+        }
+
         var items: [URLQueryItem] = [
             URLQueryItem(name: "maxResults", value: String(maxResults))
         ]
         if let labelID, !labelID.isEmpty {
             items.append(URLQueryItem(name: "labelIds", value: labelID))
         }
-        if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            items.append(URLQueryItem(name: "q", value: query))
+        if isSearch {
+            items.append(URLQueryItem(name: "q", value: trimmedQuery))
         }
         if let pageToken, !pageToken.isEmpty {
             items.append(URLQueryItem(name: "pageToken", value: pageToken))
@@ -111,7 +120,11 @@ public struct GmailAPIClient: Sendable {
         let list = try JSONDecoder().decode(GmailMessageListResponse.self, from: data)
         let refs = list.messages ?? []
         let summaries = try await fetchMetadataBatch(account: account, ids: refs.map(\.id))
-        return MessagePage(messages: summaries, nextPageToken: list.nextPageToken)
+        let page = MessagePage(messages: summaries, nextPageToken: list.nextPageToken)
+        if !isSearch {
+            await store.cacheFolderPage(accountID: account.id, labelID: labelID, pageToken: pageToken, page: page)
+        }
+        return page
     }
 
     /// Concurrently fetches message metadata in bounded chunks to avoid Gmail rate limits.
@@ -201,7 +214,8 @@ public struct GmailAPIClient: Sendable {
             let body = try JSONEncoder().encode(payload)
             _ = try await authorizedRequest(for: account, method: "POST", path: "/messages/batchModify", jsonBody: body)
         }
-        await store.invalidateMessageCache()
+        // Only invalidate this account's folder listing cache; message bodies remain immutable.
+        await store.invalidateFolderCache(for: account.id)
     }
 
     public func permanentDelete(account: MailAccount, ids: [String]) async throws {
@@ -212,7 +226,8 @@ public struct GmailAPIClient: Sendable {
             let body = try JSONEncoder().encode(["ids": ids])
             _ = try await authorizedRequest(for: account, method: "POST", path: "/messages/batchDelete", jsonBody: body)
         }
-        await store.invalidateMessageCache()
+        await store.evictCachedMessages(accountID: account.id, ids: ids)
+        await store.invalidateFolderCache(for: account.id)
     }
 
     public func emptyLabel(account: MailAccount, labelID: String) async throws -> Int {
@@ -270,7 +285,7 @@ public struct GmailAPIClient: Sendable {
             }
         }
         try? await store.upsertContacts(recents)
-        await store.invalidateMessageCache()
+        await store.invalidateFolderCache(for: account.id)
         return response.id
     }
 
@@ -288,19 +303,24 @@ public struct GmailAPIClient: Sendable {
             data = try await authorizedRequest(for: account, method: "POST", path: "/drafts", jsonBody: body)
         }
         let response = try JSONDecoder().decode(GmailDraftResponse.self, from: data)
-        await store.invalidateMessageCache()
+        await store.invalidateFolderCache(for: account.id)
         return response.id
     }
 
     // MARK: - Labels
 
-    public func listUserLabels(account: MailAccount) async throws -> [MailLabel] {
+    public func listUserLabels(account: MailAccount, useCache: Bool = true) async throws -> [MailLabel] {
+        if useCache, let cached = await store.cachedLabels(accountID: account.id) {
+            return cached
+        }
         let data = try await authorizedRequest(for: account, path: "/labels")
         let response = try JSONDecoder().decode(GmailLabelsResponse.self, from: data)
-        return (response.labels ?? [])
+        let labels = (response.labels ?? [])
             .filter { $0.type == "user" }
             .map { MailLabel(id: $0.id, name: $0.name, type: $0.type ?? "user") }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        await store.cacheLabels(accountID: account.id, labels: labels)
+        return labels
     }
 
     public func createLabel(account: MailAccount, name: String) async throws -> MailLabel {
@@ -311,7 +331,15 @@ public struct GmailAPIClient: Sendable {
         ])
         let data = try await authorizedRequest(for: account, method: "POST", path: "/labels", jsonBody: body)
         let created = try JSONDecoder().decode(GmailLabelDTO.self, from: data)
-        return MailLabel(id: created.id, name: created.name, type: created.type ?? "user")
+        let label = MailLabel(id: created.id, name: created.name, type: created.type ?? "user")
+        if var existing = await store.cachedLabels(accountID: account.id, maxAge: 86400) {
+            existing.append(label)
+            existing.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            await store.cacheLabels(accountID: account.id, labels: existing)
+        } else {
+            await store.invalidateLabelsCache(for: account.id)
+        }
+        return label
     }
 
     // MARK: - Profile & History (New Mail Sync)

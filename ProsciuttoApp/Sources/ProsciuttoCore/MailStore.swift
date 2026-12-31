@@ -48,11 +48,34 @@ public actor MailStore {
         }
     }
 
+    public struct CachedFolderPage: Codable, Sendable {
+        public let page: MessagePage
+        public let cachedAt: Date
+
+        public init(page: MessagePage, cachedAt: Date = Date()) {
+            self.page = page
+            self.cachedAt = cachedAt
+        }
+    }
+
+    public struct CachedLabels: Codable, Sendable {
+        public let labels: [MailLabel]
+        public let cachedAt: Date
+
+        public init(labels: [MailLabel], cachedAt: Date = Date()) {
+            self.labels = labels
+            self.cachedAt = cachedAt
+        }
+    }
+
     private let baseDirectory: URL
     private let stateURL: URL
     private let cacheDirectory: URL
+    private let folderCacheDirectory: URL
     private var state: PersistedState
     private var messageCache: [String: MailMessageDetail] = [:]
+    private var folderCache: [String: CachedFolderPage] = [:]
+    private var labelsCache: [UUID: CachedLabels] = [:]
 
     public init(baseDirectory: URL? = nil) {
         let dir: URL
@@ -66,9 +89,11 @@ public actor MailStore {
         self.baseDirectory = dir
         self.stateURL = dir.appendingPathComponent("state.json")
         self.cacheDirectory = dir.appendingPathComponent("message-cache", isDirectory: true)
+        self.folderCacheDirectory = dir.appendingPathComponent("folder-cache", isDirectory: true)
 
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: folderCacheDirectory, withIntermediateDirectories: true)
 
         if let data = try? Data(contentsOf: stateURL),
            let decoded = try? JSONDecoder().decode(PersistedState.self, from: data) {
@@ -127,6 +152,8 @@ public actor MailStore {
     public func removeAccount(id: UUID) throws {
         state.accounts.removeAll { $0.id == id }
         state.contacts.removeAll { $0.accountID == id }
+        invalidateFolderCache(for: id)
+        invalidateLabelsCache(for: id)
         try persist()
     }
 
@@ -203,6 +230,127 @@ public actor MailStore {
                 try? FileManager.default.removeItem(at: item)
             }
         }
+        invalidateAllFolderCaches()
+    }
+
+    public func evictCachedMessages(accountID: UUID, ids: [String]) {
+        for id in ids {
+            let key = "\(accountID.uuidString)_\(id)"
+            messageCache.removeValue(forKey: key)
+            let fileURL = cacheDirectory.appendingPathComponent("\(key).json")
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+    }
+
+    // MARK: - Folder (Mailbox) Page Cache
+
+    private func folderCacheKey(accountID: UUID, labelID: String?, pageToken: String?) -> String {
+        let safeLabel = (labelID ?? "ALL").replacingOccurrences(of: "/", with: "_")
+        let safePage = (pageToken ?? "first").replacingOccurrences(of: "/", with: "_")
+        return "\(accountID.uuidString)__\(safeLabel)__\(safePage)"
+    }
+
+    public func cachedFolderPage(
+        accountID: UUID,
+        labelID: String?,
+        pageToken: String?,
+        maxAge: TimeInterval = 180,
+        now: Date = Date()
+    ) -> MessagePage? {
+        let key = folderCacheKey(accountID: accountID, labelID: labelID, pageToken: pageToken)
+        if let mem = folderCache[key] {
+            if now.timeIntervalSince(mem.cachedAt) <= maxAge {
+                return mem.page
+            }
+            folderCache.removeValue(forKey: key)
+            return nil
+        }
+        let fileURL = folderCacheDirectory.appendingPathComponent("\(key).json")
+        if let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode(CachedFolderPage.self, from: data) {
+            if now.timeIntervalSince(decoded.cachedAt) <= maxAge {
+                folderCache[key] = decoded
+                return decoded.page
+            }
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+        return nil
+    }
+
+    public func cacheFolderPage(
+        accountID: UUID,
+        labelID: String?,
+        pageToken: String?,
+        page: MessagePage,
+        now: Date = Date()
+    ) {
+        let key = folderCacheKey(accountID: accountID, labelID: labelID, pageToken: pageToken)
+        let entry = CachedFolderPage(page: page, cachedAt: now)
+        folderCache[key] = entry
+        let fileURL = folderCacheDirectory.appendingPathComponent("\(key).json")
+        if let data = try? JSONEncoder().encode(entry) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+
+    public func invalidateFolderCache(for accountID: UUID) {
+        let prefix = "\(accountID.uuidString)__"
+        folderCache = folderCache.filter { !$0.key.hasPrefix(prefix) }
+        if let items = try? FileManager.default.contentsOfDirectory(at: folderCacheDirectory, includingPropertiesForKeys: nil) {
+            for item in items where item.lastPathComponent.hasPrefix(prefix) {
+                try? FileManager.default.removeItem(at: item)
+            }
+        }
+    }
+
+    public func invalidateAllFolderCaches() {
+        folderCache.removeAll()
+        if let items = try? FileManager.default.contentsOfDirectory(at: folderCacheDirectory, includingPropertiesForKeys: nil) {
+            for item in items {
+                try? FileManager.default.removeItem(at: item)
+            }
+        }
+    }
+
+    // MARK: - User Labels Cache
+
+    public func cachedLabels(
+        accountID: UUID,
+        maxAge: TimeInterval = 1800,
+        now: Date = Date()
+    ) -> [MailLabel]? {
+        if let mem = labelsCache[accountID] {
+            if now.timeIntervalSince(mem.cachedAt) <= maxAge {
+                return mem.labels
+            }
+            labelsCache.removeValue(forKey: accountID)
+            return nil
+        }
+        let fileURL = folderCacheDirectory.appendingPathComponent("labels_\(accountID.uuidString).json")
+        if let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode(CachedLabels.self, from: data) {
+            if now.timeIntervalSince(decoded.cachedAt) <= maxAge {
+                labelsCache[accountID] = decoded
+                return decoded.labels
+            }
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+        return nil
+    }
+
+    public func cacheLabels(accountID: UUID, labels: [MailLabel], now: Date = Date()) {
+        let entry = CachedLabels(labels: labels, cachedAt: now)
+        labelsCache[accountID] = entry
+        let fileURL = folderCacheDirectory.appendingPathComponent("labels_\(accountID.uuidString).json")
+        if let data = try? JSONEncoder().encode(entry) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+
+    public func invalidateLabelsCache(for accountID: UUID) {
+        labelsCache.removeValue(forKey: accountID)
+        let fileURL = folderCacheDirectory.appendingPathComponent("labels_\(accountID.uuidString).json")
+        try? FileManager.default.removeItem(at: fileURL)
     }
 
     // MARK: - Stats

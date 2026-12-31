@@ -225,6 +225,73 @@ final class ProsciuttoCoreTests: XCTestCase {
         let named = MailAccount(email: "user@example.com", displayName: "Work Mail")
         XCTAssertEqual(named.effectiveDisplayName, "Work Mail")
     }
+
+    func testFolderAndLabelCachingAvoidsRedundantGmailAPICalls() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("prosciutto-cache-\(UUID().uuidString)")
+        let store = MailStore(baseDirectory: tempDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let account = try await store.upsertAccount(MailAccount(email: "cached@example.com"))
+        let tokenStore = InMemoryTokenStore(initial: [
+            account.id: OAuthToken(accessToken: "tok-cache", expiresAt: Date().addingTimeInterval(3600))
+        ])
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            var listCalls = 0
+            var labelCalls = 0
+            func incList() { lock.lock(); listCalls += 1; lock.unlock() }
+            func incLabel() { lock.lock(); labelCalls += 1; lock.unlock() }
+        }
+        let counter = Counter()
+
+        let transport = MockHTTPTransport { req in
+            let path = req.url.path
+            if path.hasSuffix("/messages") {
+                counter.incList()
+                return HTTPResponse(statusCode: 200, body: Data("{\"messages\":[{\"id\":\"m1\",\"threadId\":\"t1\"}]}".utf8))
+            }
+            if path.hasSuffix("/messages/m1") {
+                let json = """
+                {"id":"m1","threadId":"t1","labelIds":["INBOX"],"snippet":"Hi","internalDate":"1700000001000","payload":{"headers":[{"name":"Subject","value":"Cached"},{"name":"From","value":"a@b.com"}]}}
+                """
+                return HTTPResponse(statusCode: 200, body: Data(json.utf8))
+            }
+            if path.hasSuffix("/labels") {
+                counter.incLabel()
+                return HTTPResponse(statusCode: 200, body: Data("{\"labels\":[{\"id\":\"L1\",\"name\":\"Receipts\",\"type\":\"user\"}]}".utf8))
+            }
+            if path.hasSuffix("/messages/batchModify") {
+                return HTTPResponse(statusCode: 200, body: Data("{}".utf8))
+            }
+            return HTTPResponse(statusCode: 404)
+        }
+
+        let gmail = GmailAPIClient(transport: transport, tokenStore: tokenStore, store: store)
+
+        // First call populates folder cache; second call hits cache with zero API calls.
+        let page1 = try await gmail.listMessages(account: account, labelID: "INBOX", useCache: true)
+        let page2 = try await gmail.listMessages(account: account, labelID: "INBOX", useCache: true)
+        XCTAssertEqual(page1.messages.count, 1)
+        XCTAssertEqual(page2.messages.count, 1)
+        XCTAssertEqual(counter.listCalls, 1)
+
+        // Explicit refresh bypasses cache.
+        _ = try await gmail.listMessages(account: account, labelID: "INBOX", useCache: false)
+        XCTAssertEqual(counter.listCalls, 2)
+
+        // Mutation invalidates folder cache for that account so next load fetches fresh state.
+        try await gmail.batchModify(account: account, ids: ["m1"], removeLabelIDs: ["UNREAD"])
+        _ = try await gmail.listMessages(account: account, labelID: "INBOX", useCache: true)
+        XCTAssertEqual(counter.listCalls, 3)
+
+        // Labels cache avoids redundant /labels calls.
+        let labels1 = try await gmail.listUserLabels(account: account, useCache: true)
+        let labels2 = try await gmail.listUserLabels(account: account, useCache: true)
+        XCTAssertEqual(labels1.map(\.name), ["Receipts"])
+        XCTAssertEqual(labels2.map(\.name), ["Receipts"])
+        XCTAssertEqual(counter.labelCalls, 1)
+    }
 }
 
 private struct MockHTTPTransport: HTTPTransport {

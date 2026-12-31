@@ -14,7 +14,8 @@ public struct UnifiedMailService: Sendable {
         labelID: String?,
         query: String? = nil,
         pageTokens: [UUID: String] = [:],
-        maxPerAccount: Int = 20
+        maxPerAccount: Int = 20,
+        useCache: Bool = true
     ) async throws -> (messages: [MailMessageSummary], nextPageTokens: [UUID: String]) {
         let accounts = await store.activeAccounts()
         guard !accounts.isEmpty else {
@@ -34,7 +35,8 @@ public struct UnifiedMailService: Sendable {
                         labelID: labelID,
                         query: query,
                         pageToken: token,
-                        maxResults: maxPerAccount
+                        maxResults: maxPerAccount,
+                        useCache: useCache
                     )
                     return (account.id, page)
                 }
