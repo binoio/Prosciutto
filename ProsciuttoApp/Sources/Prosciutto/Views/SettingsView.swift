@@ -84,7 +84,7 @@ struct SettingsView: View {
                 ))
 
                 HStack {
-                    Text("macOS Contacts access:")
+                    Text("Access:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Text(viewModel.macOSContactsCount > 0
@@ -93,8 +93,19 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if viewModel.macOSContactsAuthLabel.hasPrefix("Denied") {
-                        Button("Open Privacy Settings") {
+                    switch viewModel.macOSContactsAuthState {
+                    case .notDetermined:
+                        Button("Grant Access…") {
+                            Task { await viewModel.requestMacOSContactsAccess() }
+                        }
+                        .controlSize(.small)
+                    case .authorized:
+                        Button("Reload") {
+                            Task { await viewModel.refreshMacOSContactsState() }
+                        }
+                        .controlSize(.small)
+                    case .denied, .restricted:
+                        Button("Open Privacy Settings…") {
                             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts") {
                                 NSWorkspace.shared.open(url)
                             }

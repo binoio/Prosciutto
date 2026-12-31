@@ -222,9 +222,9 @@ struct ContentView: View {
                 Button {
                     Task { await viewModel.loadMessages(refresh: true) }
                 } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
+                    Label("Check Messages", systemImage: "arrow.clockwise")
                 }
-                .help("Refresh (⌘R)")
+                .help("Check Messages (⇧⌘N)")
 
                 if !viewModel.selectedMessageIDs.isEmpty {
                     let targets = viewModel.selectedSummaries()
@@ -332,8 +332,9 @@ struct ContentView: View {
             openWindow(id: "message-window", value: MessageWindowRequest(summary: msg))
         }
         Divider()
-        Button(msg.isUnread ? "Mark as Read" : "Mark as Unread") {
-            Task { await viewModel.markMessages(targets, read: msg.isUnread) }
+        let anyUnread = targets.contains(where: \.isUnread)
+        Button(anyUnread ? "Mark as Read" : "Mark as Unread") {
+            Task { await viewModel.markMessages(targets, read: anyUnread) }
         }
         Button(msg.isStarred ? "Remove Star" : "Add Star") {
             Task { await viewModel.toggleStar(for: msg) }
@@ -418,14 +419,14 @@ struct ContentView: View {
                     } label: {
                         Label("Reply", systemImage: "arrowshape.turn.up.left")
                     }
-                    .help("Reply (⇧⌘R)")
+                    .help("Reply (⌘R)")
 
                     Button {
                         openWindow(id: "compose-window", value: viewModel.makeReplyComposeRequest(for: detail, replyAll: true))
                     } label: {
                         Label("Reply All", systemImage: "arrowshape.turn.up.left.2")
                     }
-                    .help("Reply All (⌥⌘R)")
+                    .help("Reply All (⇧⌘R)")
 
                     Button {
                         openWindow(id: "compose-window", value: viewModel.makeForwardComposeRequest(for: detail))

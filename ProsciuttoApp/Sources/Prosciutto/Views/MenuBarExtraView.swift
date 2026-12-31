@@ -102,7 +102,7 @@ struct MenuBarExtraView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .help("Refresh")
+                .help("Check Messages")
                 .disabled(viewModel.accounts.isEmpty)
 
                 Button {

@@ -50,4 +50,32 @@ final class ProsciuttoAppTests: XCTestCase {
         XCTAssertEqual(result.code, "auth-code-123")
         XCTAssertEqual(result.state, "state-xyz")
     }
+
+    func testShouldMarkSelectionAsReadReflectsSelectedMessageState() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("prosciutto-read-toggle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let vm = MailViewModel(store: MailStore(baseDirectory: tempDir), tokenStore: InMemoryTokenStore())
+        let accID = UUID()
+        let unreadMsg = MailMessageSummary(
+            id: "m1", threadID: "t1", accountID: accID, accountEmail: "a@b.com",
+            subject: "Unread", from: "x@y.com", dateHeader: "", snippet: "",
+            labelIDs: ["INBOX", "UNREAD"], internalDateMs: 100
+        )
+        let readMsg = MailMessageSummary(
+            id: "m2", threadID: "t2", accountID: accID, accountEmail: "a@b.com",
+            subject: "Read", from: "x@y.com", dateHeader: "", snippet: "",
+            labelIDs: ["INBOX"], internalDateMs: 90
+        )
+        vm.messages = [unreadMsg, readMsg]
+
+        vm.selectedMessageIDs = [unreadMsg.compositeID]
+        XCTAssertTrue(vm.shouldMarkSelectionAsRead)
+
+        vm.selectedMessageIDs = [readMsg.compositeID]
+        XCTAssertFalse(vm.shouldMarkSelectionAsRead)
+
+        vm.selectedMessageIDs = [unreadMsg.compositeID, readMsg.compositeID]
+        XCTAssertTrue(vm.shouldMarkSelectionAsRead)
+    }
 }

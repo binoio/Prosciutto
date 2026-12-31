@@ -4,8 +4,8 @@ import ProsciuttoCore
 
 /// Reads contacts from the native macOS Contacts app (`Contacts.framework`) when authorized,
 /// providing recipient autocomplete and sender name resolution.
-actor MacOSContactsProvider {
-    enum AuthorizationState: String, Sendable {
+public actor MacOSContactsProvider {
+    public enum AuthorizationState: String, Sendable {
         case notDetermined
         case authorized
         case denied

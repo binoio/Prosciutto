@@ -48,10 +48,10 @@ struct ProsciuttoApp: App {
             }
 
             CommandMenu("Mailbox") {
-                Button("Refresh") {
+                Button("Check Messages") {
                     Task { await viewModel.loadMessages(refresh: true) }
                 }
-                .keyboardShortcut("r", modifiers: .command)
+                .keyboardShortcut("n", modifiers: [.command, .shift])
 
                 Divider()
 
@@ -97,7 +97,7 @@ struct ProsciuttoApp: App {
                         openWindow(id: "compose-window", value: viewModel.makeReplyComposeRequest(for: detail, replyAll: false))
                     }
                 }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .keyboardShortcut("r", modifiers: .command)
                 .disabled(viewModel.activeMessageDetail == nil)
 
                 Button("Reply All") {
@@ -105,7 +105,7 @@ struct ProsciuttoApp: App {
                         openWindow(id: "compose-window", value: viewModel.makeReplyComposeRequest(for: detail, replyAll: true))
                     }
                 }
-                .keyboardShortcut("r", modifiers: [.command, .option])
+                .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(viewModel.activeMessageDetail == nil)
 
                 Button("Forward") {
@@ -132,15 +132,8 @@ struct ProsciuttoApp: App {
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(viewModel.selectedMessageIDs.isEmpty)
 
-                Button("Mark as Read") {
-                    let targets = viewModel.selectedSummaries()
-                    Task { await viewModel.markMessages(targets, read: true) }
-                }
-                .disabled(viewModel.selectedMessageIDs.isEmpty)
-
-                Button("Mark as Unread") {
-                    let targets = viewModel.selectedSummaries()
-                    Task { await viewModel.markMessages(targets, read: false) }
+                Button(viewModel.shouldMarkSelectionAsRead ? "Mark as Read" : "Mark as Unread") {
+                    Task { await viewModel.toggleReadStateForSelection() }
                 }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
                 .disabled(viewModel.selectedMessageIDs.isEmpty)

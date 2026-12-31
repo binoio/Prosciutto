@@ -37,9 +37,13 @@ public final class MailViewModel {
     public var isLoadingDetail: Bool = false
     public var isSigningIn: Bool = false
     public var isSyncingContacts: Bool = false
-    public var macOSContactsAuthLabel: String = "Not requested"
+    public var macOSContactsAuthState: MacOSContactsProvider.AuthorizationState = .notDetermined
     public var macOSContactsCount: Int = 0
     private var macOSContactNamesByEmail: [String: String] = [:]
+
+    public var macOSContactsAuthLabel: String {
+        macOSContactsAuthState.label
+    }
 
     public var statusMessage: String?
     public var errorMessage: String?
@@ -275,21 +279,30 @@ public final class MailViewModel {
         updated.useMacOSContacts = enabled
         await saveSettings(updated)
         if enabled {
-            let state = await macOSContacts.requestAccessAndLoad()
-            macOSContactsAuthLabel = state.label
-            macOSContactsCount = await macOSContacts.contactCount()
-            await rebuildMacOSContactNameCache()
+            await requestMacOSContactsAccess()
         } else {
             await macOSContacts.clearCache()
             macOSContactsCount = 0
             macOSContactNamesByEmail = [:]
-            macOSContactsAuthLabel = await macOSContacts.authorizationState().label
+            macOSContactsAuthState = await macOSContacts.authorizationState()
         }
+    }
+
+    public func requestMacOSContactsAccess() async {
+        if !settings.useMacOSContacts {
+            var updated = settings
+            updated.useMacOSContacts = true
+            await saveSettings(updated)
+        }
+        let state = await macOSContacts.requestAccessAndLoad()
+        macOSContactsAuthState = state
+        macOSContactsCount = await macOSContacts.contactCount()
+        await rebuildMacOSContactNameCache()
     }
 
     public func refreshMacOSContactsState() async {
         let state = await macOSContacts.authorizationState()
-        macOSContactsAuthLabel = state.label
+        macOSContactsAuthState = state
         if settings.useMacOSContacts && state == .authorized {
             _ = await macOSContacts.requestAccessAndLoad()
             macOSContactsCount = await macOSContacts.contactCount()
@@ -501,6 +514,17 @@ public final class MailViewModel {
 
     public func selectedSummaries() -> [MailMessageSummary] {
         messages.filter { selectedMessageIDs.contains($0.compositeID) }
+    }
+
+    /// True if any selected message is currently unread, meaning the toggle action should mark them read.
+    public var shouldMarkSelectionAsRead: Bool {
+        selectedSummaries().contains(where: \.isUnread)
+    }
+
+    public func toggleReadStateForSelection() async {
+        let targets = selectedSummaries()
+        guard !targets.isEmpty else { return }
+        await markMessages(targets, read: shouldMarkSelectionAsRead)
     }
 
     public func markMessages(_ targets: [MailMessageSummary], read: Bool) async {
