@@ -6,6 +6,7 @@ struct SettingsView: View {
     @ObservedObject var updaterViewModel: UpdaterViewModel
 
     @State private var draftOAuth: OAuthConfiguration = OAuthConfiguration()
+    @State private var selectedAccountID: UUID?
 
     private static let pollIntervals: [(label: String, seconds: Int)] = [
         ("Every 30 seconds", 30),
@@ -130,86 +131,119 @@ struct SettingsView: View {
     // MARK: - Accounts Tab
 
     private var accountsTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Connected Gmail Accounts")
-                    .font(.headline)
-                Spacer()
-                if viewModel.isSigningIn {
-                    Button("Cancel") {
-                        viewModel.cancelSignIn()
-                    }
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button {
-                        Task { await viewModel.startGoogleSignIn() }
-                    } label: {
-                        Label("Add Account", systemImage: "plus")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.prosciuttoAccent)
-                    .disabled(!viewModel.isOAuthReady)
-                }
-            }
-
-            if viewModel.accounts.isEmpty {
-                ContentUnavailableView(
-                    "No Accounts Connected",
-                    systemImage: "person.crop.circle.badge.plus",
-                    description: Text(
-                        viewModel.isOAuthReady
-                            ? "Click Add Account to sign in with Google."
-                            : "Configure your Google OAuth Client ID in the Google OAuth tab first."
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
+                if viewModel.accounts.isEmpty {
+                    ContentUnavailableView(
+                        "No Accounts Connected",
+                        systemImage: "person.crop.circle.badge.plus",
+                        description: Text(
+                            viewModel.isOAuthReady
+                                ? "Click + below to sign in with Google."
+                                : "Configure your Google OAuth Client ID in the Google OAuth tab first."
+                        )
                     )
-                )
-            } else {
-                List {
-                    ForEach(viewModel.accounts) { account in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 10) {
-                                Circle()
-                                    .fill(Color(hex: account.accentHex))
-                                    .frame(width: 10, height: 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.background)
+                } else {
+                    List(selection: $selectedAccountID) {
+                        ForEach(viewModel.accounts) { account in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 10) {
+                                    Circle()
+                                        .fill(Color(hex: account.accentHex))
+                                        .frame(width: 10, height: 10)
 
-                                TextField("Display Name", text: Binding(
-                                    get: { account.displayName ?? "" },
-                                    set: { newName in
-                                        Task { await viewModel.updateAccountDisplayName(account, displayName: newName) }
-                                    }
-                                ), prompt: Text(account.email))
-                                .textFieldStyle(.roundedBorder)
-
-                                Button(role: .destructive) {
-                                    Task { await viewModel.removeAccount(account) }
-                                } label: {
-                                    Image(systemName: "trash")
+                                    TextField("Display Name", text: Binding(
+                                        get: { account.displayName ?? "" },
+                                        set: { newName in
+                                            Task { await viewModel.updateAccountDisplayName(account, displayName: newName) }
+                                        }
+                                    ), prompt: Text(account.email))
+                                    .textFieldStyle(.roundedBorder)
                                 }
-                                .buttonStyle(.borderless)
-                                .help("Disconnect account")
-                            }
 
-                            HStack {
-                                Text(account.email)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Toggle("Notifications", isOn: Binding(
-                                    get: { account.notificationsEnabled },
-                                    set: { enabled in
-                                        Task { await viewModel.toggleAccountNotifications(account, enabled: enabled) }
-                                    }
-                                ))
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
+                                HStack {
+                                    Text(account.email)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Toggle("Notifications", isOn: Binding(
+                                        get: { account.notificationsEnabled },
+                                        set: { enabled in
+                                            Task { await viewModel.toggleAccountNotifications(account, enabled: enabled) }
+                                        }
+                                    ))
+                                    .toggleStyle(.switch)
+                                    .controlSize(.small)
+                                }
                             }
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                            .tag(account.id)
                         }
-                        .padding(.vertical, 6)
                     }
+                    .listStyle(.inset)
                 }
-                .listStyle(.bordered)
             }
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+
+            // Classic macOS +/- table footer bar
+            HStack(spacing: 0) {
+                Button {
+                    Task { await viewModel.startGoogleSignIn() }
+                } label: {
+                    Image(systemName: "plus")
+                        .frame(width: 24, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .disabled(!viewModel.isOAuthReady || viewModel.isSigningIn)
+                .help("Add Gmail Account")
+
+                Divider()
+                    .frame(height: 16)
+
+                Button {
+                    if let id = selectedAccountID,
+                       let account = viewModel.accounts.first(where: { $0.id == id }) {
+                        selectedAccountID = nil
+                        Task { await viewModel.removeAccount(account) }
+                    }
+                } label: {
+                    Image(systemName: "minus")
+                        .frame(width: 24, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .disabled(selectedAccountID == nil)
+                .help("Remove Selected Account")
+
+                Spacer()
+
+                if viewModel.isSigningIn {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Button("Cancel") {
+                            viewModel.cancelSignIn()
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(.trailing, 8)
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .background(.bar)
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+            )
+            .padding(.top, 6)
         }
-        .padding(20)
+        .padding(18)
     }
 
     // MARK: - OAuth Tab (only shown in unconfigured open-source/dev builds)

@@ -487,6 +487,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var showMenuBarExtra: Bool
     public var markAsReadOnOpen: Bool
     public var useMacOSContacts: Bool
+    public var showStatusBar: Bool
 
     public init(
         oauth: OAuthConfiguration = OAuthConfiguration(),
@@ -494,7 +495,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         blockRemoteImages: Bool = true,
         showMenuBarExtra: Bool = true,
         markAsReadOnOpen: Bool = true,
-        useMacOSContacts: Bool = false
+        useMacOSContacts: Bool = false,
+        showStatusBar: Bool = false
     ) {
         self.oauth = oauth
         self.pollIntervalSeconds = pollIntervalSeconds
@@ -502,6 +504,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.showMenuBarExtra = showMenuBarExtra
         self.markAsReadOnOpen = markAsReadOnOpen
         self.useMacOSContacts = useMacOSContacts
+        self.showStatusBar = showStatusBar
     }
 
     public init(from decoder: Decoder) throws {
@@ -512,6 +515,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.showMenuBarExtra = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarExtra) ?? true
         self.markAsReadOnOpen = try container.decodeIfPresent(Bool.self, forKey: .markAsReadOnOpen) ?? true
         self.useMacOSContacts = try container.decodeIfPresent(Bool.self, forKey: .useMacOSContacts) ?? false
+        self.showStatusBar = try container.decodeIfPresent(Bool.self, forKey: .showStatusBar) ?? false
     }
 }
 

@@ -12,14 +12,21 @@ struct ContentView: View {
             if viewModel.accounts.isEmpty {
                 OnboardingView(viewModel: viewModel)
             } else {
-                NavigationSplitView(columnVisibility: $columnVisibility) {
-                    sidebarView
-                        .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
-                } content: {
-                    messageListView
-                        .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 480)
-                } detail: {
-                    messageDetailView
+                VStack(spacing: 0) {
+                    NavigationSplitView(columnVisibility: $columnVisibility) {
+                        sidebarView
+                            .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
+                    } content: {
+                        messageListView
+                            .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 480)
+                    } detail: {
+                        messageDetailView
+                    }
+
+                    if viewModel.settings.showStatusBar {
+                        Divider()
+                        statusBarView
+                    }
                 }
             }
         }
@@ -222,8 +229,16 @@ struct ContentView: View {
                 Button {
                     Task { await viewModel.loadMessages(refresh: true) }
                 } label: {
-                    Label("Check Messages", systemImage: "arrow.clockwise")
+                    Image(systemName: "arrow.clockwise")
+                        .rotationEffect(.degrees(viewModel.isLoadingList ? 360 : 0))
+                        .animation(
+                            viewModel.isLoadingList
+                                ? .linear(duration: 0.9).repeatForever(autoreverses: false)
+                                : .default,
+                            value: viewModel.isLoadingList
+                        )
                 }
+                .disabled(viewModel.isLoadingList)
                 .help("Check Messages (⇧⌘N)")
 
                 if !viewModel.selectedMessageIDs.isEmpty {
@@ -318,8 +333,11 @@ struct ContentView: View {
                     .padding(.top, 2)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder
@@ -478,6 +496,28 @@ struct ContentView: View {
         }
         .padding(16)
         .background(.background)
+    }
+
+    // MARK: - Status Bar
+
+    private var statusBarView: some View {
+        HStack(spacing: 8) {
+            if viewModel.isLoadingList || viewModel.isSyncingContacts {
+                ProgressView()
+                    .controlSize(.mini)
+            }
+            Text(viewModel.statusMessage ?? "\(viewModel.selectedMailbox.title) · \(subtitleText)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer()
+            Text("\(viewModel.accounts.count) account\(viewModel.accounts.count == 1 ? "" : "s")")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(.bar)
     }
 
     // MARK: - New Label Sheet

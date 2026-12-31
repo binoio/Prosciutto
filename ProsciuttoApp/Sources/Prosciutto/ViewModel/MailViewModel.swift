@@ -349,11 +349,16 @@ public final class MailViewModel {
         settings = updated
         do {
             try await store.updateSettings(updated)
-            statusMessage = "Settings saved"
             startPolling()
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func toggleStatusBar() async {
+        var updated = settings
+        updated.showStatusBar.toggle()
+        await saveSettings(updated)
     }
 
     // MARK: - Mailbox & Messages
@@ -373,6 +378,7 @@ public final class MailViewModel {
 
         errorMessage = nil
         isLoadingList = true
+        statusMessage = "Checking messages…"
         showSlowLoadingIndicator = false
         slowLoadingTask?.cancel()
         slowLoadingTask = Task { [weak self] in
@@ -385,6 +391,9 @@ public final class MailViewModel {
             slowLoadingTask = nil
             showSlowLoadingIndicator = false
             isLoadingList = false
+            if statusMessage == "Checking messages…" {
+                statusMessage = nil
+            }
         }
         if refresh {
             singlePageToken = nil
@@ -528,6 +537,8 @@ public final class MailViewModel {
     }
 
     public func markMessages(_ targets: [MailMessageSummary], read: Bool) async {
+        guard !targets.isEmpty else { return }
+        statusMessage = read ? "Marking as read…" : "Marking as unread…"
         let grouped = Dictionary(grouping: targets, by: \.accountID)
         for (accountID, items) in grouped {
             guard let account = accounts.first(where: { $0.id == accountID }) else { continue }
@@ -551,6 +562,7 @@ public final class MailViewModel {
                 }
             }
         }
+        statusMessage = read ? "Marked \(targets.count) as read" : "Marked \(targets.count) as unread"
         updateDockBadge()
     }
 
@@ -584,6 +596,8 @@ public final class MailViewModel {
     }
 
     public func archiveMessages(_ targets: [MailMessageSummary]) async {
+        guard !targets.isEmpty else { return }
+        statusMessage = "Archiving \(targets.count) message\(targets.count == 1 ? "" : "s")…"
         let grouped = Dictionary(grouping: targets, by: \.accountID)
         for (accountID, items) in grouped {
             guard let account = accounts.first(where: { $0.id == accountID }) else { continue }
@@ -598,9 +612,12 @@ public final class MailViewModel {
             }
         }
         removeFromList(targets)
+        statusMessage = "Archived \(targets.count) message\(targets.count == 1 ? "" : "s")"
     }
 
     public func trashMessages(_ targets: [MailMessageSummary]) async {
+        guard !targets.isEmpty else { return }
+        statusMessage = "Moving \(targets.count) message\(targets.count == 1 ? "" : "s") to Trash…"
         let grouped = Dictionary(grouping: targets, by: \.accountID)
         for (accountID, items) in grouped {
             guard let account = accounts.first(where: { $0.id == accountID }) else { continue }
@@ -615,6 +632,7 @@ public final class MailViewModel {
             }
         }
         removeFromList(targets)
+        statusMessage = "Moved \(targets.count) message\(targets.count == 1 ? "" : "s") to Trash"
     }
 
     public func untrashMessages(_ targets: [MailMessageSummary]) async {
@@ -905,7 +923,6 @@ public final class MailViewModel {
     }
 
     private func updateDockBadge() {
-        let count = unreadCount
-        NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
+        NSApp.dockTile.badgeLabel = nil
     }
 }

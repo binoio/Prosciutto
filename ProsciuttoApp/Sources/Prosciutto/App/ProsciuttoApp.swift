@@ -30,6 +30,13 @@ struct ProsciuttoApp: App {
                 CheckForUpdatesView(viewModel: appDelegate.updaterViewModel)
             }
 
+            CommandGroup(after: .sidebar) {
+                Button(viewModel.settings.showStatusBar ? "Hide Status Bar" : "Show Status Bar") {
+                    Task { await viewModel.toggleStatusBar() }
+                }
+                .keyboardShortcut("/", modifiers: .command)
+            }
+
             CommandGroup(before: .windowList) {
                 Button("Show Prosciutto Window") {
                     openWindow(id: "main")
@@ -181,13 +188,7 @@ struct ProsciuttoApp: App {
         MenuBarExtra {
             MenuBarExtraView(viewModel: viewModel)
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: viewModel.unreadCount > 0 ? "envelope.badge.fill" : "envelope.fill")
-                if viewModel.unreadCount > 0 {
-                    Text("\(viewModel.unreadCount)")
-                        .monospacedDigit()
-                }
-            }
+            Image(systemName: "envelope.fill")
         }
         .menuBarExtraStyle(.window)
     }
