@@ -164,12 +164,12 @@ struct ProsciuttoApp: App {
                 Button("Next Message") {
                     Task { await viewModel.selectRelativeMessage(offset: 1) }
                 }
-                .keyboardShortcut(.downArrow, modifiers: .option)
+                .keyboardShortcut(.downArrow, modifiers: .command)
 
                 Button("Previous Message") {
                     Task { await viewModel.selectRelativeMessage(offset: -1) }
                 }
-                .keyboardShortcut(.upArrow, modifiers: .option)
+                .keyboardShortcut(.upArrow, modifiers: .command)
             }
         }
 

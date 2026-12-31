@@ -7,6 +7,9 @@ struct SettingsView: View {
 
     @State private var draftOAuth: OAuthConfiguration = OAuthConfiguration()
     @State private var selectedAccountID: UUID?
+    @State private var renamingAccount: MailAccount?
+    @State private var renameText: String = ""
+    @State private var showResignInPrompt: Bool = false
 
     private static let pollIntervals: [(label: String, seconds: Int)] = [
         ("Every 30 seconds", 30),
@@ -37,6 +40,49 @@ struct SettingsView: View {
         .onAppear {
             draftOAuth = viewModel.settings.oauth
         }
+        .sheet(item: $renamingAccount) { account in
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Rename Account")
+                    .font(.headline)
+                Text(account.email)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("Display Name", text: $renameText, prompt: Text(account.email))
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        commitRename(account)
+                    }
+                HStack {
+                    Spacer()
+                    Button("Cancel") {
+                        renamingAccount = nil
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    Button("Save") {
+                        commitRename(account)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.prosciuttoAccent)
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(20)
+            .frame(width: 340)
+        }
+        .alert("Re-sign in to Grant Permission?", isPresented: $showResignInPrompt) {
+            Button("Re-sign In Now") {
+                Task { await viewModel.resignInAccountsForUpdatedScopes() }
+            }
+            Button("Later", role: .cancel) {}
+        } message: {
+            Text("Google requires re-authenticating your account(s) to grant permission to permanently empty Trash. Would you like to sign in again now?")
+        }
+    }
+
+    private func commitRename(_ account: MailAccount) {
+        let newName = renameText
+        renamingAccount = nil
+        Task { await viewModel.updateAccountDisplayName(account, displayName: newName) }
     }
 
     // MARK: - General Tab (auto-saving + Atmo-consistent Sparkle updates)
@@ -157,35 +203,31 @@ struct SettingsView: View {
                 } else {
                     List(selection: $selectedAccountID) {
                         ForEach(viewModel.accounts) { account in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 10) {
-                                    Circle()
-                                        .fill(Color(hex: account.accentHex))
-                                        .frame(width: 10, height: 10)
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(Color(hex: account.accentHex))
+                                    .frame(width: 10, height: 10)
 
-                                    TextField("Display Name", text: Binding(
-                                        get: { account.displayName ?? "" },
-                                        set: { newName in
-                                            Task { await viewModel.updateAccountDisplayName(account, displayName: newName) }
-                                        }
-                                    ), prompt: Text(account.email))
-                                    .textFieldStyle(.roundedBorder)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(account.effectiveDisplayName)
+                                        .font(.body.weight(.medium))
+                                    if account.effectiveDisplayName != account.email {
+                                        Text(account.email)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
 
-                                HStack {
-                                    Text(account.email)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                    Toggle("Notifications", isOn: Binding(
-                                        get: { account.notificationsEnabled },
-                                        set: { enabled in
-                                            Task { await viewModel.toggleAccountNotifications(account, enabled: enabled) }
-                                        }
-                                    ))
-                                    .toggleStyle(.switch)
-                                    .controlSize(.small)
-                                }
+                                Spacer()
+
+                                Toggle("Notifications", isOn: Binding(
+                                    get: { account.notificationsEnabled },
+                                    set: { enabled in
+                                        Task { await viewModel.toggleAccountNotifications(account, enabled: enabled) }
+                                    }
+                                ))
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
                             }
                             .padding(.vertical, 4)
                             .contentShape(Rectangle())
@@ -201,17 +243,40 @@ struct SettingsView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 6))
 
-            // Classic macOS +/- table footer bar
+            // Classic macOS + (dropdown) / - table footer bar
             HStack(spacing: 0) {
-                Button {
-                    Task { await viewModel.startGoogleSignIn() }
+                Menu {
+                    Button("Add Account…") {
+                        Task { await viewModel.startGoogleSignIn() }
+                    }
+                    .disabled(!viewModel.isOAuthReady || viewModel.isSigningIn)
+
+                    Button("Rename Account…") {
+                        if let id = selectedAccountID,
+                           let account = viewModel.accounts.first(where: { $0.id == id }) {
+                            renameText = account.displayName ?? ""
+                            renamingAccount = account
+                        }
+                    }
+                    .disabled(selectedAccountID == nil)
+
+                    Divider()
+
+                    Button("Remove Account", role: .destructive) {
+                        if let id = selectedAccountID,
+                           let account = viewModel.accounts.first(where: { $0.id == id }) {
+                            selectedAccountID = nil
+                            Task { await viewModel.removeAccount(account) }
+                        }
+                    }
+                    .disabled(selectedAccountID == nil)
                 } label: {
                     Image(systemName: "plus")
-                        .frame(width: 24, height: 22)
+                        .frame(width: 26, height: 22)
                 }
-                .buttonStyle(.borderless)
-                .disabled(!viewModel.isOAuthReady || viewModel.isSigningIn)
-                .help("Add Gmail Account")
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Manage Accounts")
 
                 Divider()
                     .frame(height: 16)
@@ -315,14 +380,31 @@ struct SettingsView: View {
 
             if viewModel.hasBundledOAuth {
                 Section("Permissions") {
-                    Toggle("Enable Permanently Emptying Trash (requires re-signing in)", isOn: Binding(
+                    Toggle("Enable Permanently Emptying Trash", isOn: Binding(
                         get: { viewModel.settings.oauth.enableDeletionScope },
                         set: { enabled in
                             var updated = viewModel.settings
                             updated.oauth.enableDeletionScope = enabled
                             Task { await viewModel.saveSettings(updated) }
+                            if enabled && !viewModel.accounts.isEmpty && !viewModel.canEmptyTrash(for: .unified) {
+                                showResignInPrompt = true
+                            }
                         }
                     ))
+
+                    if viewModel.settings.oauth.enableDeletionScope && !viewModel.accounts.isEmpty && !viewModel.canEmptyTrash(for: .unified) {
+                        HStack {
+                            Text("Re-sign in required to grant Google Trash deletion access.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Re-sign In…") {
+                                Task { await viewModel.resignInAccountsForUpdatedScopes() }
+                            }
+                            .controlSize(.small)
+                            .disabled(viewModel.isSigningIn)
+                        }
+                    }
                 }
             }
 

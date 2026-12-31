@@ -192,7 +192,7 @@ public final class MailViewModel {
 
     // MARK: - Account & OAuth Management
 
-    public func startGoogleSignIn() async {
+    public func startGoogleSignIn(loginHint: String? = nil) async {
         errorMessage = nil
         let oauthConfig = effectiveOAuthConfiguration
         guard oauthConfig.isConfigured else {
@@ -201,24 +201,40 @@ public final class MailViewModel {
         }
 
         isSigningIn = true
-        statusMessage = "Waiting for Google sign-in in your browser…"
+        if let loginHint {
+            statusMessage = "Waiting for Google re-sign-in for \(loginHint)…"
+        } else {
+            statusMessage = "Waiting for Google sign-in in your browser…"
+        }
         let server = LoopbackOAuthServer()
         activeOAuthServer = server
 
         do {
             let (token, userInfo) = try await server.authorize(
                 configuration: oauthConfig,
-                oauthClient: oauthClient
+                oauthClient: oauthClient,
+                loginHint: loginHint
             )
+            // Preserve existing custom display name and notification preference when re-authenticating.
+            let existing = accounts.first { $0.email.lowercased() == userInfo.email.lowercased() }
             let newAccount = MailAccount(
+                id: existing?.id ?? UUID(),
                 email: userInfo.email,
-                displayName: userInfo.name
+                displayName: existing?.displayName ?? userInfo.name,
+                isActive: existing?.isActive ?? true,
+                notificationsEnabled: existing?.notificationsEnabled ?? true,
+                lastHistoryID: existing?.lastHistoryID,
+                contactsSyncToken: existing?.contactsSyncToken,
+                otherContactsSyncToken: existing?.otherContactsSyncToken,
+                lastContactSync: existing?.lastContactSync,
+                accentHex: existing?.accentHex
             )
             let saved = try await store.upsertAccount(newAccount)
             try await tokenStore.saveToken(token, for: saved.id)
 
             // Capture baseline history ID for future new-mail notifications.
-            if let historyID = try? await gmail.fetchProfileHistoryID(account: saved) {
+            if saved.lastHistoryID == nil,
+               let historyID = try? await gmail.fetchProfileHistoryID(account: saved) {
                 var withHistory = saved
                 withHistory.lastHistoryID = historyID
                 try? await store.updateAccount(withHistory)
@@ -227,15 +243,17 @@ public final class MailViewModel {
             accounts = await store.accounts()
             await refreshGrantedScopes()
             stats = await store.stats()
-            statusMessage = "Connected \(saved.email)"
+            statusMessage = existing != nil ? "Re-authenticated \(saved.effectiveDisplayName)" : "Connected \(saved.email)"
             NotificationManager.shared.requestAuthorizationIfNeeded()
 
-            // Trigger contact warm-up and label fetch in the background.
-            Task {
-                await refreshLabels(for: saved)
-                try? await contacts.warmupRecentContacts(account: saved)
-                try? await contacts.syncGoogleContacts(account: saved)
-                self.stats = await self.store.stats()
+            // Trigger contact warm-up and label fetch in the background for new accounts.
+            if existing == nil {
+                Task {
+                    await refreshLabels(for: saved)
+                    try? await contacts.warmupRecentContacts(account: saved)
+                    try? await contacts.syncGoogleContacts(account: saved)
+                    self.stats = await self.store.stats()
+                }
             }
 
             await loadMessages(refresh: true)
@@ -247,6 +265,17 @@ public final class MailViewModel {
 
         activeOAuthServer = nil
         isSigningIn = false
+    }
+
+    /// Re-authenticates accounts that do not yet have the permanent deletion scope granted.
+    public func resignInAccountsForUpdatedScopes() async {
+        let targets = accounts.filter { !accountsWithDeletionScope.contains($0.id) }
+        for account in targets {
+            await startGoogleSignIn(loginHint: account.email)
+            if errorMessage != nil {
+                break
+            }
+        }
     }
 
     public func cancelSignIn() {

@@ -33,7 +33,8 @@ final class LoopbackOAuthServer: @unchecked Sendable {
 
     func authorize(
         configuration: OAuthConfiguration,
-        oauthClient: GoogleOAuthClient
+        oauthClient: GoogleOAuthClient,
+        loginHint: String? = nil
     ) async throws -> (token: OAuthToken, userInfo: GoogleUserInfo) {
         let state = PKCE.randomState()
         let pkce = PKCE.generate()
@@ -44,7 +45,8 @@ final class LoopbackOAuthServer: @unchecked Sendable {
             configuration: configuration,
             redirectURI: redirectURI,
             state: state,
-            pkce: pkce
+            pkce: pkce,
+            loginHint: loginHint
         )
 
         DispatchQueue.main.async {

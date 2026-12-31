@@ -24,7 +24,8 @@ public struct GoogleOAuthClient: Sendable {
         configuration: OAuthConfiguration,
         redirectURI: String,
         state: String,
-        pkce: PKCE.Pair?
+        pkce: PKCE.Pair?,
+        loginHint: String? = nil
     ) throws -> URL {
         guard configuration.isConfigured else {
             throw ProsciuttoError.notConfigured("Configure your Google Client ID in Settings before adding an account.")
@@ -43,6 +44,10 @@ public struct GoogleOAuthClient: Sendable {
             URLQueryItem(name: "include_granted_scopes", value: "true"),
             URLQueryItem(name: "state", value: state)
         ]
+
+        if let loginHint, !loginHint.isEmpty {
+            queryItems.append(URLQueryItem(name: "login_hint", value: loginHint))
+        }
 
         if let pkce {
             queryItems.append(URLQueryItem(name: "code_challenge", value: pkce.challenge))
