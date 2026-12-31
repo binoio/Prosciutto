@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from googleapiclient.discovery import build
 from sqlmodel import Session, select
 from backend.db import engine
@@ -162,7 +162,7 @@ async def sync_google_contacts(account_id: int):
                 
                 if not next_page_token:
                     account.other_sync_token = next_sync_token
-                    account.last_contact_sync = datetime.utcnow()
+                    account.last_contact_sync = datetime.now(timezone.utc)
                     session.add(account)
                     session.commit()
                     break

@@ -1,7 +1,7 @@
 import json
 import logging
 import base64
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List
 from email.utils import getaddresses
 
@@ -138,7 +138,7 @@ async def update_recent_contact(account_id: int, email: str, name: Optional[str]
     ).first()
     
     if existing:
-        existing.last_interacted = datetime.utcnow()
+        existing.last_interacted = datetime.now(timezone.utc)
         if name and not existing.name:
             existing.name = name
         session.add(existing)
@@ -147,13 +147,13 @@ async def update_recent_contact(account_id: int, email: str, name: Optional[str]
             account_id=account_id,
             email=email,
             name=name,
-            last_interacted=datetime.utcnow()
+            last_interacted=datetime.now(timezone.utc)
         )
         session.add(new_recent)
     
     session.commit()
     
-    ninety_days_ago = datetime.utcnow() - timedelta(days=90)
+    ninety_days_ago = datetime.now(timezone.utc) - timedelta(days=90)
     session.exec(
         delete(RecentContact)
         .where(RecentContact.account_id == account_id)
@@ -239,7 +239,7 @@ async def sync_recent_contacts_warmup(account_id: int):
         if not service:
             return
         
-        thirty_days_ago = (datetime.utcnow() - timedelta(days=30)).strftime("%Y/%m/%d")
+        thirty_days_ago = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y/%m/%d")
         query = f"in:sent after:{thirty_days_ago}"
         
         try:
@@ -257,7 +257,7 @@ async def sync_recent_contacts_warmup(account_id: int):
             )
             
             for msg in detailed_messages:
-                msg_date = datetime.fromtimestamp(msg["internalDate"] / 1000.0)
+                msg_date = datetime.fromtimestamp(msg["internalDate"] / 1000.0, tz=timezone.utc)
                 
                 for header in ["to", "cc", "bcc"]:
                     val = msg.get(header)
@@ -286,7 +286,7 @@ async def sync_recent_contacts_warmup(account_id: int):
             
             session.commit()
             
-            ninety_days_ago = datetime.utcnow() - timedelta(days=90)
+            ninety_days_ago = datetime.now(timezone.utc) - timedelta(days=90)
             session.exec(
                 delete(RecentContact)
                 .where(RecentContact.account_id == account_id)

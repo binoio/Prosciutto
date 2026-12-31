@@ -1,0 +1,7 @@
+.build/
+.swiftpm/
+*.xcodeproj/
+*.xcworkspace/
+build/
+dist/
+.env.oauth

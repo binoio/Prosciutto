@@ -1,5 +1,5 @@
 from typing import List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 from pydantic import BaseModel
@@ -59,13 +59,13 @@ async def unsubscribe_push(request_data: PushSubscriptionRequest, session: Sessi
 @router.get("/check-new-messages")
 async def check_new_messages(session: Session = Depends(get_session)):
     # Return notifications from the last 2 minutes to allow multiple tabs to see them
-    two_minutes_ago = datetime.utcnow() - timedelta(minutes=2)
+    two_minutes_ago = datetime.now(timezone.utc) - timedelta(minutes=2)
     notifications = session.exec(
         select(NewMailNotification).where(NewMailNotification.discovered_at > two_minutes_ago)
     ).all()
     
     # Background cleanup of older notifications
-    five_minutes_ago = datetime.utcnow() - timedelta(minutes=5)
+    five_minutes_ago = datetime.now(timezone.utc) - timedelta(minutes=5)
     old_notifications = session.exec(
         select(NewMailNotification).where(NewMailNotification.discovered_at < five_minutes_ago)
     ).all()

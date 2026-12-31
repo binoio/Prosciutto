@@ -1,0 +1,6 @@
+services:
+  core-tests:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: prosciutto-core-tests
