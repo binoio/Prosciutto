@@ -39,7 +39,7 @@ struct MenuBarExtraView: View {
                             Circle()
                                 .fill(Color(hex: account.accentHex))
                                 .frame(width: 8, height: 8)
-                            Text(account.email)
+                            Text(account.effectiveDisplayName)
                                 .font(.callout)
                                 .lineLimit(1)
                             Spacer()
@@ -61,7 +61,7 @@ struct MenuBarExtraView: View {
                                 Task { await viewModel.openSelectedMessage() }
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(msg.senderDisplayName)
+                                    Text(viewModel.resolvedSenderName(for: msg))
                                         .font(.caption.bold())
                                         .lineLimit(1)
                                     Text(msg.displaySubject)

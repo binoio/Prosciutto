@@ -32,7 +32,7 @@ struct SettingsView: View {
             advancedTab
                 .tabItem { Label("Advanced", systemImage: "chart.bar") }
         }
-        .frame(width: 540, height: 400)
+        .frame(width: 540, height: 470)
         .onAppear {
             draftOAuth = viewModel.settings.oauth
         }
@@ -71,6 +71,35 @@ struct SettingsView: View {
                 )) {
                     ForEach(Self.pollIntervals, id: \.seconds) { option in
                         Text(option.label).tag(option.seconds)
+                    }
+                }
+            }
+
+            Section("Contacts") {
+                Toggle("Use macOS Contacts", isOn: Binding(
+                    get: { viewModel.settings.useMacOSContacts },
+                    set: { enabled in
+                        Task { await viewModel.setUseMacOSContacts(enabled) }
+                    }
+                ))
+
+                HStack {
+                    Text("macOS Contacts access:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(viewModel.macOSContactsCount > 0
+                         ? "\(viewModel.macOSContactsAuthLabel) (\(viewModel.macOSContactsCount) addresses)"
+                         : viewModel.macOSContactsAuthLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if viewModel.macOSContactsAuthLabel.hasPrefix("Denied") {
+                        Button("Open Privacy Settings") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .controlSize(.small)
                     }
                 }
             }
@@ -125,38 +154,45 @@ struct SettingsView: View {
             } else {
                 List {
                     ForEach(viewModel.accounts) { account in
-                        HStack(spacing: 12) {
-                            Circle()
-                                .fill(Color(hex: account.accentHex))
-                                .frame(width: 10, height: 10)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(account.email)
-                                    .font(.body.weight(.medium))
-                                if let synced = account.lastContactSync {
-                                    Text("Contacts synced \(synced.formatted(.relative(presentation: .named)))")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            Toggle("Notify", isOn: Binding(
-                                get: { account.notificationsEnabled },
-                                set: { enabled in
-                                    Task { await viewModel.toggleAccountNotifications(account, enabled: enabled) }
-                                }
-                            ))
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(Color(hex: account.accentHex))
+                                    .frame(width: 10, height: 10)
 
-                            Button(role: .destructive) {
-                                Task { await viewModel.removeAccount(account) }
-                            } label: {
-                                Image(systemName: "trash")
+                                TextField("Display Name", text: Binding(
+                                    get: { account.displayName ?? "" },
+                                    set: { newName in
+                                        Task { await viewModel.updateAccountDisplayName(account, displayName: newName) }
+                                    }
+                                ), prompt: Text(account.email))
+                                .textFieldStyle(.roundedBorder)
+
+                                Button(role: .destructive) {
+                                    Task { await viewModel.removeAccount(account) }
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Disconnect account")
                             }
-                            .buttonStyle(.borderless)
-                            .help("Disconnect account")
+
+                            HStack {
+                                Text(account.email)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Toggle("Notifications", isOn: Binding(
+                                    get: { account.notificationsEnabled },
+                                    set: { enabled in
+                                        Task { await viewModel.toggleAccountNotifications(account, enabled: enabled) }
+                                    }
+                                ))
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                            }
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 6)
                     }
                 }
                 .listStyle(.bordered)

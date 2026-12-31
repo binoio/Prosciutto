@@ -120,7 +120,7 @@ struct MessageWindowView: View {
                 HStack {
                     Text("From:")
                         .foregroundStyle(.secondary)
-                    Text(detail.from)
+                    Text(viewModel.resolvedFromDisplay(for: detail.from))
                         .fontWeight(.medium)
                         .textSelection(.enabled)
                     Spacer()

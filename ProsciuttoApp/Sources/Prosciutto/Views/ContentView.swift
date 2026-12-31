@@ -85,7 +85,7 @@ struct ContentView: View {
                         Circle()
                             .fill(Color(hex: account.accentHex))
                             .frame(width: 8, height: 8)
-                        Text(account.email)
+                        Text(account.effectiveDisplayName)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -280,7 +280,7 @@ struct ContentView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(msg.senderDisplayName)
+                    Text(viewModel.resolvedSenderName(for: msg))
                         .font(.callout)
                         .fontWeight(msg.isUnread ? .bold : .medium)
                         .lineLimit(1)
@@ -303,13 +303,14 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
 
-                if case .unified = viewModel.selectedMailbox {
-                    let accent = viewModel.account(for: msg.accountID)?.accentHex ?? "#D93025"
+                if case .unified = viewModel.selectedMailbox, viewModel.accounts.count > 1 {
+                    let acct = viewModel.account(for: msg.accountID)
+                    let accent = acct?.accentHex ?? "#D93025"
                     HStack(spacing: 5) {
                         Circle()
                             .fill(Color(hex: accent))
                             .frame(width: 6, height: 6)
-                        Text(msg.accountEmail)
+                        Text(acct?.effectiveDisplayName ?? msg.accountEmail)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -441,7 +442,7 @@ struct ContentView: View {
                 HStack {
                     Text("From:")
                         .foregroundStyle(.secondary)
-                    Text(detail.from)
+                    Text(viewModel.resolvedFromDisplay(for: detail.from))
                         .fontWeight(.medium)
                         .textSelection(.enabled)
                     Spacer()

@@ -14,6 +14,7 @@ public final class MailViewModel {
     public let gmail: GmailAPIClient
     public let unified: UnifiedMailService
     public let contacts: ContactsService
+    private let macOSContacts = MacOSContactsProvider()
 
     // MARK: - State
 
@@ -36,6 +37,9 @@ public final class MailViewModel {
     public var isLoadingDetail: Bool = false
     public var isSigningIn: Bool = false
     public var isSyncingContacts: Bool = false
+    public var macOSContactsAuthLabel: String = "Not requested"
+    public var macOSContactsCount: Int = 0
+    private var macOSContactNamesByEmail: [String: String] = [:]
 
     public var statusMessage: String?
     public var errorMessage: String?
@@ -155,6 +159,8 @@ public final class MailViewModel {
             try? await store.updateSettings(settings)
         }
 
+        await refreshMacOSContactsState()
+
         if !accounts.isEmpty {
             NotificationManager.shared.requestAuthorizationIfNeeded()
             await refreshLabelsForAllAccounts()
@@ -251,6 +257,79 @@ public final class MailViewModel {
         updated.notificationsEnabled = enabled
         try? await store.updateAccount(updated)
         accounts = await store.accounts()
+        if enabled {
+            NotificationManager.shared.requestAuthorizationIfNeeded()
+        }
+    }
+
+    public func updateAccountDisplayName(_ account: MailAccount, displayName: String) async {
+        var updated = account
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.displayName = trimmed.isEmpty ? nil : trimmed
+        try? await store.updateAccount(updated)
+        accounts = await store.accounts()
+    }
+
+    public func setUseMacOSContacts(_ enabled: Bool) async {
+        var updated = settings
+        updated.useMacOSContacts = enabled
+        await saveSettings(updated)
+        if enabled {
+            let state = await macOSContacts.requestAccessAndLoad()
+            macOSContactsAuthLabel = state.label
+            macOSContactsCount = await macOSContacts.contactCount()
+            await rebuildMacOSContactNameCache()
+        } else {
+            await macOSContacts.clearCache()
+            macOSContactsCount = 0
+            macOSContactNamesByEmail = [:]
+            macOSContactsAuthLabel = await macOSContacts.authorizationState().label
+        }
+    }
+
+    public func refreshMacOSContactsState() async {
+        let state = await macOSContacts.authorizationState()
+        macOSContactsAuthLabel = state.label
+        if settings.useMacOSContacts && state == .authorized {
+            _ = await macOSContacts.requestAccessAndLoad()
+            macOSContactsCount = await macOSContacts.contactCount()
+            await rebuildMacOSContactNameCache()
+        } else {
+            macOSContactsCount = 0
+            macOSContactNamesByEmail = [:]
+        }
+    }
+
+    private func rebuildMacOSContactNameCache() async {
+        let all = await macOSContacts.search(query: "@", limit: 10000)
+        var map: [String: String] = [:]
+        for item in all {
+            if let name = item.name, !name.isEmpty {
+                map[item.email.lowercased()] = name
+            }
+        }
+        macOSContactNamesByEmail = map
+    }
+
+    /// Resolves a friendly sender display name, enriching bare email addresses with native macOS Contacts when enabled.
+    public func resolvedSenderName(for summary: MailMessageSummary) -> String {
+        if settings.useMacOSContacts,
+           let macName = macOSContactNamesByEmail[summary.senderEmailAddress],
+           !macName.isEmpty {
+            return macName
+        }
+        return summary.senderDisplayName
+    }
+
+    /// Resolves a friendly "From" header string, enriching with native macOS Contacts when enabled.
+    public func resolvedFromDisplay(for fromHeader: String) -> String {
+        if settings.useMacOSContacts,
+           let parsed = MIMEUtilities.extractContacts(from: fromHeader).first,
+           let macName = macOSContactNamesByEmail[parsed.email.lowercased()],
+           !macName.isEmpty {
+            return "\(macName) <\(parsed.email)>"
+        }
+        return fromHeader
     }
 
     public func saveSettings(_ updated: AppSettings) async {
@@ -644,7 +723,16 @@ public final class MailViewModel {
         let lastToken = input.split(separator: ",").last.map(String.init) ?? input
         let trimmed = lastToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 1 else { return [] }
-        return await contacts.autocomplete(query: trimmed)
+
+        var combined = await contacts.autocomplete(query: trimmed, limit: 8)
+        if settings.useMacOSContacts {
+            let macMatches = await macOSContacts.search(query: trimmed, limit: 8)
+            var seen = Set(combined.map { $0.email.lowercased() })
+            for match in macMatches where seen.insert(match.email.lowercased()).inserted {
+                combined.append(match)
+            }
+        }
+        return Array(combined.prefix(8))
     }
 
     public func sendMessage(accountID: UUID?, payload: ComposePayload) async throws {

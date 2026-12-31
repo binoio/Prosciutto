@@ -129,6 +129,13 @@ public struct MailAccount: Codable, Sendable, Equatable, Identifiable, Hashable 
         self.accentHex = accentHex ?? Self.defaultColorHex(for: email)
     }
 
+    public var effectiveDisplayName: String {
+        if let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        return email
+    }
+
     public static let palette: [String] = [
         "#D93025", "#1A73E8", "#188038", "#E37400",
         "#9334E6", "#00897B", "#C2185B", "#5C6BC0"
@@ -289,6 +296,13 @@ public struct MailMessageSummary: Codable, Sendable, Equatable, Identifiable, Ha
         Date(timeIntervalSince1970: TimeInterval(internalDateMs) / 1000.0)
     }
 
+    public var senderEmailAddress: String {
+        if let first = MIMEUtilities.extractContacts(from: from).first {
+            return first.email.lowercased()
+        }
+        return from.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
     public var senderDisplayName: String {
         let trimmed = from.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "(Unknown Sender)" }
@@ -428,6 +442,7 @@ public struct ComposePayload: Codable, Sendable, Equatable, Hashable {
 public enum ContactSource: String, Codable, Sendable {
     case recent
     case google
+    case macOS
 }
 
 public struct ContactEntry: Codable, Sendable, Equatable, Identifiable, Hashable {
@@ -471,19 +486,32 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var blockRemoteImages: Bool
     public var showMenuBarExtra: Bool
     public var markAsReadOnOpen: Bool
+    public var useMacOSContacts: Bool
 
     public init(
         oauth: OAuthConfiguration = OAuthConfiguration(),
         pollIntervalSeconds: Int = 60,
-        blockRemoteImages: Bool = false,
+        blockRemoteImages: Bool = true,
         showMenuBarExtra: Bool = true,
-        markAsReadOnOpen: Bool = true
+        markAsReadOnOpen: Bool = true,
+        useMacOSContacts: Bool = false
     ) {
         self.oauth = oauth
         self.pollIntervalSeconds = pollIntervalSeconds
         self.blockRemoteImages = blockRemoteImages
         self.showMenuBarExtra = showMenuBarExtra
         self.markAsReadOnOpen = markAsReadOnOpen
+        self.useMacOSContacts = useMacOSContacts
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.oauth = try container.decodeIfPresent(OAuthConfiguration.self, forKey: .oauth) ?? OAuthConfiguration()
+        self.pollIntervalSeconds = try container.decodeIfPresent(Int.self, forKey: .pollIntervalSeconds) ?? 60
+        self.blockRemoteImages = try container.decodeIfPresent(Bool.self, forKey: .blockRemoteImages) ?? true
+        self.showMenuBarExtra = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarExtra) ?? true
+        self.markAsReadOnOpen = try container.decodeIfPresent(Bool.self, forKey: .markAsReadOnOpen) ?? true
+        self.useMacOSContacts = try container.decodeIfPresent(Bool.self, forKey: .useMacOSContacts) ?? false
     }
 }
 

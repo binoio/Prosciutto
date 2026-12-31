@@ -213,6 +213,18 @@ final class ProsciuttoCoreTests: XCTestCase {
         XCTAssertEqual(matches[0].email, "alice@example.com")
         XCTAssertEqual(matches[1].email, "team-alice@corp.com")
     }
+
+    func testDefaultsBlockRemoteImagesAndAccountDisplayNameFallback() {
+        let settings = AppSettings()
+        XCTAssertTrue(settings.blockRemoteImages)
+        XCTAssertFalse(settings.useMacOSContacts)
+
+        let unnamed = MailAccount(email: "user@example.com", displayName: "   ")
+        XCTAssertEqual(unnamed.effectiveDisplayName, "user@example.com")
+
+        let named = MailAccount(email: "user@example.com", displayName: "Work Mail")
+        XCTAssertEqual(named.effectiveDisplayName, "Work Mail")
+    }
 }
 
 private struct MockHTTPTransport: HTTPTransport {

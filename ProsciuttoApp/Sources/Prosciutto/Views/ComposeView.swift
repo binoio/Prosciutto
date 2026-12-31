@@ -13,6 +13,7 @@ struct ComposeView: View {
     @State private var autocompleteSuggestions: [ContactEntry] = []
     @State private var showCcBcc: Bool = false
     @State private var isSending: Bool = false
+    @State private var isSavingDraft: Bool = false
     @State private var localError: String?
     @State private var localStatus: String?
     @State private var activeRecipientField: RecipientField? = nil
@@ -32,6 +33,10 @@ struct ComposeView: View {
     private var windowTitle: String {
         let trimmed = payload.subject.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? request.title : trimmed
+    }
+
+    private var canSend: Bool {
+        !isSending && !payload.to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -63,11 +68,16 @@ struct ComposeView: View {
                         .foregroundStyle(.secondary)
                     Picker("", selection: $accountID) {
                         ForEach(viewModel.accounts) { account in
-                            Text(account.email).tag(Optional(account.id))
+                            Text(accountPickerLabel(account)).tag(Optional(account.id))
                         }
                     }
                     .labelsHidden()
                     Spacer()
+                    if let localStatus {
+                        Text(localStatus)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Toggle("HTML", isOn: $payload.isHTML)
                         .toggleStyle(.switch)
                         .controlSize(.small)
@@ -102,7 +112,7 @@ struct ComposeView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    Text(contact.source == .recent ? "Recent" : "Contact")
+                                    Text(contactSourceLabel(contact.source))
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
@@ -132,51 +142,14 @@ struct ComposeView: View {
             TextEditor(text: $payload.body)
                 .font(.body)
                 .padding(10)
-                .frame(minHeight: 280)
-
-            Divider()
-
-            // Footer actions
-            HStack {
-                Button("Discard") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Button("Save Draft") {
-                    Task {
-                        do {
-                            if let accountID {
-                                payload.draftID = try await viewModel.saveDraft(accountID: accountID, payload: payload)
-                                localStatus = "Draft saved"
-                                localError = nil
-                            }
-                        } catch {
-                            localError = error.localizedDescription
-                        }
-                    }
-                }
-
-                if let localStatus {
-                    Text(localStatus)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
+                .frame(minHeight: 300)
+        }
+        .navigationTitle(windowTitle)
+        .frame(minWidth: 560, minHeight: 460)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
                 Button {
-                    isSending = true
-                    localError = nil
-                    Task {
-                        do {
-                            try await viewModel.sendMessage(accountID: accountID, payload: payload)
-                            dismiss()
-                        } catch {
-                            localError = error.localizedDescription
-                        }
-                        isSending = false
-                    }
+                    sendNow()
                 } label: {
                     if isSending {
                         ProgressView().controlSize(.small)
@@ -184,15 +157,68 @@ struct ComposeView: View {
                         Label("Send", systemImage: "paperplane.fill")
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.prosciuttoAccent)
-                .disabled(isSending || payload.to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Send Message (⌘↩)")
+                .disabled(!canSend)
                 .keyboardShortcut(.return, modifiers: .command)
+
+                Button {
+                    saveDraftNow()
+                } label: {
+                    if isSavingDraft {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Save Draft", systemImage: "square.and.arrow.down")
+                    }
+                }
+                .help("Save Draft (⌘S)")
+                .disabled(isSavingDraft || accountID == nil)
+                .keyboardShortcut("s", modifiers: .command)
             }
-            .padding(14)
         }
-        .navigationTitle(windowTitle)
-        .frame(minWidth: 560, minHeight: 460)
+    }
+
+    private func sendNow() {
+        isSending = true
+        localError = nil
+        Task {
+            do {
+                try await viewModel.sendMessage(accountID: accountID, payload: payload)
+                dismiss()
+            } catch {
+                localError = error.localizedDescription
+            }
+            isSending = false
+        }
+    }
+
+    private func saveDraftNow() {
+        guard let accountID else { return }
+        isSavingDraft = true
+        localError = nil
+        Task {
+            do {
+                payload.draftID = try await viewModel.saveDraft(accountID: accountID, payload: payload)
+                localStatus = "Draft saved"
+            } catch {
+                localError = error.localizedDescription
+            }
+            isSavingDraft = false
+        }
+    }
+
+    private func accountPickerLabel(_ account: MailAccount) -> String {
+        if account.effectiveDisplayName != account.email {
+            return "\(account.effectiveDisplayName) <\(account.email)>"
+        }
+        return account.email
+    }
+
+    private func contactSourceLabel(_ source: ContactSource) -> String {
+        switch source {
+        case .recent: return "Recent"
+        case .google: return "Google"
+        case .macOS: return "Mac Contact"
+        }
     }
 
     private func recipientRow(label: String, text: Binding<String>, field: RecipientField) -> some View {
