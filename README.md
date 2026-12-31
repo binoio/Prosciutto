@@ -1,8 +1,33 @@
 # Prosciutto
 
-A web app for viewing unified mailboxes across Gmail accounts.
+A unified Gmail client available both as a **native SwiftUI macOS app** (`ProsciuttoApp/`) and as a **self-hosted web app** (`backend/` + `frontend/`).
 
-## Features
+## Native macOS App (SwiftUI)
+
+Prosciutto for macOS (`ProsciuttoApp/`) is a standalone Swift 6 / SwiftUI app for macOS 14+ that connects directly to the Gmail API v1 and Google People API v1—no local Python server required.
+
+- **Multi-Window Native UX**: 3-column `NavigationSplitView`, double-click messages to open in dedicated windows (`⌘O`), independent Compose / Reply / Reply All / Forward windows (`⌘N`), and multiple main windows (`⇧⌘N`).
+- **Unified & Per-Account Mailboxes**: Unified Inbox, Starred, Sent, Drafts, Spam, Trash, All Mail, per-account views, custom account display names, and custom Gmail labels.
+- **Privacy & Keychain Security**: Loopback `127.0.0.1` OAuth2 PKCE flow with tokens stored in the macOS Keychain, remote images blocked by default in sandboxed `WKWebView` HTML rendering, and preconfigured bundled Desktop OAuth support.
+- **Native macOS Integrations**: Opt-in macOS Contacts (`Contacts.framework`) for To/Cc/Bcc autocomplete and sender name resolution, per-account native notifications, menu bar quick access, optional Status Bar (`⌘/`), and Sparkle automatic updates.
+- **Gmail API-Friendly Caching**: Strategic memory + disk TTL caches for mailbox pages and labels plus 60-second mutation tombstones so deleted/trashed messages never reappear.
+
+### macOS Quick Start
+
+```zsh
+# Run Swift unit tests locally (ProsciuttoCore + Prosciutto)
+zsh ProsciuttoApp/Scripts/test.sh
+
+# Run ProsciuttoCore tests inside the Linux CI container
+zsh ProsciuttoApp/Scripts/test.sh --docker
+
+# Build dist/Prosciutto.app (release, Developer ID signed) and open it
+zsh ProsciuttoApp/Scripts/run.sh --bundle
+```
+
+See [ProsciuttoApp/README.md](ProsciuttoApp/README.md) for full macOS keyboard shortcuts, preconfigured Google OAuth setup (`setup_gcp_oauth.sh`), and notarization instructions.
+
+## Web App Features
 
 - **Multi-Account Support**: Add multiple Google accounts via OAuth2.
 - **Unified Inbox**: View an aggregate list of emails from all connected accounts.

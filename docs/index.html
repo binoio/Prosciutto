@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Prosciutto - Modern Gmail Web Client</title>
-    <meta name="description" content="A fast, modern, and privacy-focused Gmail web client.">
+    <title>Prosciutto - Native macOS &amp; Web Gmail Client</title>
+    <meta name="description" content="A fast, modern, and privacy-focused Gmail client for macOS (SwiftUI) and the web.">
     <style>
         :root {
             --bg: #ffffff;
@@ -224,22 +224,34 @@
 
         <header>
             <h1>Prosciutto</h1>
-            <p class="subtitle">A fast, modern, and privacy-focused Gmail web client.</p>
+            <p class="subtitle">A fast, modern, and privacy-focused unified Gmail client for native macOS (SwiftUI) and the web.</p>
             <a href="https://github.com/binoio/Prosciutto" class="cta">View on GitHub</a>
         </header>
 
         <section class="features">
             <div class="feature-card">
+                <h3>Native macOS App</h3>
+                <p>Built with Swift 6 and SwiftUI for macOS 14+, connecting directly to the Gmail and People APIs with Keychain token storage and Sparkle updates.</p>
+            </div>
+            <div class="feature-card">
+                <h3>Multi-Window Mail</h3>
+                <p>Open messages and independent Compose, Reply, and Forward windows side by side with native macOS keyboard shortcuts.</p>
+            </div>
+            <div class="feature-card">
                 <h3>Unified Inbox</h3>
-                <p>Manage multiple Gmail accounts seamlessly in a single, streamlined interface.</p>
+                <p>Manage multiple Gmail accounts seamlessly in a single interface with custom account names and per-account notification controls.</p>
             </div>
             <div class="feature-card">
-                <h3>Contact Autocomplete</h3>
-                <p>Intelligent autocomplete for recipients based on your recent interactions and Google contacts.</p>
+                <h3>Native Contacts &amp; Autocomplete</h3>
+                <p>Intelligent recipient autocomplete and sender identification drawing from macOS Contacts, Google Contacts, and recent Sent mail.</p>
             </div>
             <div class="feature-card">
-                <h3>Customizable UI</h3>
-                <p>Toggle between side-panel or window-based composition and modern themes.</p>
+                <h3>Privacy by Default</h3>
+                <p>Sandboxed HTML rendering with remote images blocked by default, loopback PKCE OAuth2, and optional confirmation before emptying Trash.</p>
+            </div>
+            <div class="feature-card">
+                <h3>Strategic Caching</h3>
+                <p>Local TTL caching for folders, labels, and messages with mutation tombstones keeps navigation instant and gentle on the Gmail API.</p>
             </div>
         </section>
 
