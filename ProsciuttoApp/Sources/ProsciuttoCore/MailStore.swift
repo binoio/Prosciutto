@@ -77,6 +77,13 @@ public actor MailStore {
     private var folderCache: [String: CachedFolderPage] = [:]
     private var labelsCache: [UUID: CachedLabels] = [:]
 
+    // Short-lived mutation tombstones (60s) prevent Gmail eventual consistency or
+    // in-flight fetches from resurrecting just-deleted, trashed, or archived messages.
+    private var permanentlyDeletedTombstones: [String: Date] = [:]
+    private var trashedTombstones: [String: Date] = [:]
+    private var archivedTombstones: [String: Date] = [:]
+    private let tombstoneTTL: TimeInterval = 60
+
     public init(baseDirectory: URL? = nil) {
         let dir: URL
         if let baseDirectory {
@@ -239,6 +246,122 @@ public actor MailStore {
             messageCache.removeValue(forKey: key)
             let fileURL = cacheDirectory.appendingPathComponent("\(key).json")
             try? FileManager.default.removeItem(at: fileURL)
+        }
+    }
+
+    // MARK: - Mutation Tombstones & Stale-Resurrection Protection
+
+    private func tombstoneKey(accountID: UUID, messageID: String) -> String {
+        "\(accountID.uuidString):\(messageID)"
+    }
+
+    private func pruneExpiredTombstones(now: Date = Date()) {
+        permanentlyDeletedTombstones = permanentlyDeletedTombstones.filter { now.timeIntervalSince($0.value) <= tombstoneTTL }
+        trashedTombstones = trashedTombstones.filter { now.timeIntervalSince($0.value) <= tombstoneTTL }
+        archivedTombstones = archivedTombstones.filter { now.timeIntervalSince($0.value) <= tombstoneTTL }
+    }
+
+    public func recordPermanentlyDeleted(accountID: UUID, ids: [String], now: Date = Date()) {
+        pruneExpiredTombstones(now: now)
+        for id in ids {
+            let key = tombstoneKey(accountID: accountID, messageID: id)
+            permanentlyDeletedTombstones[key] = now
+            trashedTombstones.removeValue(forKey: key)
+            archivedTombstones.removeValue(forKey: key)
+        }
+        evictCachedMessages(accountID: accountID, ids: ids)
+        stripMessagesFromFolderCache(accountID: accountID, ids: Set(ids), skipLabelID: nil)
+    }
+
+    public func recordTrashed(accountID: UUID, ids: [String], now: Date = Date()) {
+        pruneExpiredTombstones(now: now)
+        for id in ids {
+            let key = tombstoneKey(accountID: accountID, messageID: id)
+            trashedTombstones[key] = now
+            archivedTombstones.removeValue(forKey: key)
+        }
+        // Strip from all non-Trash cached folders and invalidate Trash so it reloads fresh.
+        stripMessagesFromFolderCache(accountID: accountID, ids: Set(ids), skipLabelID: "TRASH")
+        invalidateFolderCache(for: accountID, labelID: "TRASH")
+    }
+
+    public func recordUntrashed(accountID: UUID, ids: [String], now: Date = Date()) {
+        pruneExpiredTombstones(now: now)
+        for id in ids {
+            trashedTombstones.removeValue(forKey: tombstoneKey(accountID: accountID, messageID: id))
+        }
+        stripMessagesFromFolderCache(accountID: accountID, ids: Set(ids), skipLabelID: nil)
+        invalidateFolderCache(for: accountID)
+    }
+
+    public func recordArchived(accountID: UUID, ids: [String], now: Date = Date()) {
+        pruneExpiredTombstones(now: now)
+        for id in ids {
+            archivedTombstones[tombstoneKey(accountID: accountID, messageID: id)] = now
+        }
+        stripMessagesFromFolderCache(accountID: accountID, ids: Set(ids), onlyLabelID: "INBOX")
+        invalidateFolderCache(for: accountID, labelID: "ALL")
+    }
+
+    /// Filters out messages that were recently deleted, trashed, or archived so Gmail's
+    /// eventual consistency or in-flight fetches cannot resurrect them in the UI or cache.
+    public func filterSuppressedMessages(
+        _ messages: [MailMessageSummary],
+        accountID: UUID,
+        labelID: String?,
+        now: Date = Date()
+    ) -> [MailMessageSummary] {
+        pruneExpiredTombstones(now: now)
+        let isTrash = (labelID == "TRASH")
+        let isInbox = (labelID == "INBOX")
+
+        return messages.filter { msg in
+            let key = tombstoneKey(accountID: accountID, messageID: msg.id)
+            if permanentlyDeletedTombstones[key] != nil {
+                return false
+            }
+            if !isTrash && trashedTombstones[key] != nil {
+                return false
+            }
+            if isInbox && archivedTombstones[key] != nil {
+                return false
+            }
+            return true
+        }
+    }
+
+    private func stripMessagesFromFolderCache(
+        accountID: UUID,
+        ids: Set<String>,
+        skipLabelID: String? = nil,
+        onlyLabelID: String? = nil
+    ) {
+        let prefix = "\(accountID.uuidString)__"
+        for (key, entry) in folderCache where key.hasPrefix(prefix) {
+            if let skipLabelID, key.contains("__\(skipLabelID)__") { continue }
+            if let onlyLabelID, !key.contains("__\(onlyLabelID)__") { continue }
+            let filtered = entry.page.messages.filter { !ids.contains($0.id) }
+            if filtered.count != entry.page.messages.count {
+                let updated = CachedFolderPage(
+                    page: MessagePage(messages: filtered, nextPageToken: entry.page.nextPageToken),
+                    cachedAt: entry.cachedAt
+                )
+                folderCache[key] = updated
+                let fileURL = folderCacheDirectory.appendingPathComponent("\(key).json")
+                if let data = try? JSONEncoder().encode(updated) {
+                    try? data.write(to: fileURL, options: .atomic)
+                }
+            }
+        }
+    }
+
+    public func invalidateFolderCache(for accountID: UUID, labelID: String) {
+        let prefix = "\(accountID.uuidString)__\(labelID.replacingOccurrences(of: "/", with: "_"))__"
+        folderCache = folderCache.filter { !$0.key.hasPrefix(prefix) }
+        if let items = try? FileManager.default.contentsOfDirectory(at: folderCacheDirectory, includingPropertiesForKeys: nil) {
+            for item in items where item.lastPathComponent.hasPrefix(prefix) {
+                try? FileManager.default.removeItem(at: item)
+            }
         }
     }
 

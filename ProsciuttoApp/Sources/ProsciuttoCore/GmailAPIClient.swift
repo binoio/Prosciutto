@@ -100,7 +100,8 @@ public struct GmailAPIClient: Sendable {
 
         if useCache && !isSearch,
            let cached = await store.cachedFolderPage(accountID: account.id, labelID: labelID, pageToken: pageToken) {
-            return cached
+            let filtered = await store.filterSuppressedMessages(cached.messages, accountID: account.id, labelID: labelID)
+            return MessagePage(messages: filtered, nextPageToken: cached.nextPageToken)
         }
 
         var items: [URLQueryItem] = [
@@ -120,7 +121,8 @@ public struct GmailAPIClient: Sendable {
         let list = try JSONDecoder().decode(GmailMessageListResponse.self, from: data)
         let refs = list.messages ?? []
         let summaries = try await fetchMetadataBatch(account: account, ids: refs.map(\.id))
-        let page = MessagePage(messages: summaries, nextPageToken: list.nextPageToken)
+        let filteredSummaries = await store.filterSuppressedMessages(summaries, accountID: account.id, labelID: labelID)
+        let page = MessagePage(messages: filteredSummaries, nextPageToken: list.nextPageToken)
         if !isSearch {
             await store.cacheFolderPage(accountID: account.id, labelID: labelID, pageToken: pageToken, page: page)
         }
@@ -205,17 +207,22 @@ public struct GmailAPIClient: Sendable {
             for id in ids {
                 _ = try await authorizedRequest(for: account, method: "POST", path: "/messages/\(id)/trash")
             }
+            await store.recordTrashed(accountID: account.id, ids: ids)
         } else if removeLabelIDs.contains("TRASH") {
             for id in ids {
                 _ = try await authorizedRequest(for: account, method: "POST", path: "/messages/\(id)/untrash")
             }
+            await store.recordUntrashed(accountID: account.id, ids: ids)
         } else {
             let payload = BatchModifyPayload(ids: ids, addLabelIds: addLabelIDs, removeLabelIds: removeLabelIDs)
             let body = try JSONEncoder().encode(payload)
             _ = try await authorizedRequest(for: account, method: "POST", path: "/messages/batchModify", jsonBody: body)
+            if removeLabelIDs.contains("INBOX") {
+                await store.recordArchived(accountID: account.id, ids: ids)
+            } else {
+                await store.invalidateFolderCache(for: account.id)
+            }
         }
-        // Only invalidate this account's folder listing cache; message bodies remain immutable.
-        await store.invalidateFolderCache(for: account.id)
     }
 
     public func permanentDelete(account: MailAccount, ids: [String]) async throws {
@@ -226,8 +233,7 @@ public struct GmailAPIClient: Sendable {
             let body = try JSONEncoder().encode(["ids": ids])
             _ = try await authorizedRequest(for: account, method: "POST", path: "/messages/batchDelete", jsonBody: body)
         }
-        await store.evictCachedMessages(accountID: account.id, ids: ids)
-        await store.invalidateFolderCache(for: account.id)
+        await store.recordPermanentlyDeleted(accountID: account.id, ids: ids)
     }
 
     public func emptyLabel(account: MailAccount, labelID: String) async throws -> Int {

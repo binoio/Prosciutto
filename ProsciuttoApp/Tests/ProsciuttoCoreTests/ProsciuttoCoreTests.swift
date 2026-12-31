@@ -306,6 +306,62 @@ final class ProsciuttoCoreTests: XCTestCase {
         XCTAssertEqual(labels2.map(\.name), ["Receipts"])
         XCTAssertEqual(counter.labelCalls, 1)
     }
+
+    /// Regression test: trashed or permanently deleted messages must not reappear
+    /// even if Gmail's eventually-consistent list endpoint briefly still returns them.
+    func testDeletedAndTrashedMessagesDoNotReappearFromCacheOrStaleAPI() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("prosciutto-tombstone-\(UUID().uuidString)")
+        let store = MailStore(baseDirectory: tempDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let account = try await store.upsertAccount(MailAccount(email: "tombstone@example.com"))
+        let tokenStore = InMemoryTokenStore(initial: [
+            account.id: OAuthToken(accessToken: "tok", expiresAt: Date().addingTimeInterval(3600))
+        ])
+
+        // Simulate Gmail still returning m1 and m2 due to eventual consistency.
+        let transport = MockHTTPTransport { req in
+            let path = req.url.path
+            if path.hasSuffix("/messages") {
+                return HTTPResponse(statusCode: 200, body: Data("{\"messages\":[{\"id\":\"m1\",\"threadId\":\"t1\"},{\"id\":\"m2\",\"threadId\":\"t2\"}]}".utf8))
+            }
+            if path.hasSuffix("/messages/m1") && req.method == "GET" {
+                let json = """
+                {"id":"m1","threadId":"t1","labelIds":["INBOX"],"snippet":"One","internalDate":"1700000002000","payload":{"headers":[{"name":"Subject","value":"Msg 1"},{"name":"From","value":"a@b.com"}]}}
+                """
+                return HTTPResponse(statusCode: 200, body: Data(json.utf8))
+            }
+            if path.hasSuffix("/messages/m2") && req.method == "GET" {
+                let json = """
+                {"id":"m2","threadId":"t2","labelIds":["INBOX"],"snippet":"Two","internalDate":"1700000001000","payload":{"headers":[{"name":"Subject","value":"Msg 2"},{"name":"From","value":"a@b.com"}]}}
+                """
+                return HTTPResponse(statusCode: 200, body: Data(json.utf8))
+            }
+            if path.hasSuffix("/trash") || req.method == "DELETE" {
+                return HTTPResponse(statusCode: 200, body: Data("{}".utf8))
+            }
+            return HTTPResponse(statusCode: 404)
+        }
+
+        let gmail = GmailAPIClient(transport: transport, tokenStore: tokenStore, store: store)
+
+        let initial = try await gmail.listMessages(account: account, labelID: "INBOX", useCache: true)
+        XCTAssertEqual(initial.messages.map(\.id), ["m1", "m2"])
+
+        // Trash m1: must disappear from Inbox (both cached and forced refresh) but still be allowed in TRASH.
+        try await gmail.batchModify(account: account, ids: ["m1"], addLabelIDs: ["TRASH"])
+        let afterTrashCached = try await gmail.listMessages(account: account, labelID: "INBOX", useCache: true)
+        XCTAssertEqual(afterTrashCached.messages.map(\.id), ["m2"])
+        let afterTrashFresh = try await gmail.listMessages(account: account, labelID: "INBOX", useCache: false)
+        XCTAssertEqual(afterTrashFresh.messages.map(\.id), ["m2"])
+
+        // Permanently delete m2: must disappear from every folder including TRASH.
+        try await gmail.permanentDelete(account: account, ids: ["m2"])
+        let afterDeleteInbox = try await gmail.listMessages(account: account, labelID: "INBOX", useCache: false)
+        XCTAssertTrue(afterDeleteInbox.messages.isEmpty)
+        let afterDeleteTrash = try await gmail.listMessages(account: account, labelID: "TRASH", useCache: false)
+        XCTAssertEqual(afterDeleteTrash.messages.map(\.id), ["m1"])
+    }
 }
 
 private struct MockHTTPTransport: HTTPTransport {
