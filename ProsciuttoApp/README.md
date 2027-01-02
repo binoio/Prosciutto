@@ -60,6 +60,9 @@ zsh ProsciuttoApp/Scripts/run.sh
 # Build dist/Prosciutto.app (release) and open it
 zsh ProsciuttoApp/Scripts/run.sh --bundle
 
+# Prompt for Google Desktop OAuth Client ID (and optional secret) and build dist/Prosciutto.app
+zsh ProsciuttoApp/Scripts/build.sh --open
+
 # Sign and notarize for distribution (supports --dry-run)
 zsh ProsciuttoApp/Scripts/notarize.sh --dry-run
 ```
